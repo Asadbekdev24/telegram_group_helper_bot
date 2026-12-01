@@ -1,0 +1,36 @@
+[project]
+name = "group-helper-bot"
+version = "1.0.0"
+description = "Telegram group management bot: service-message cleanup, welcomes, scheduled updates."
+requires-python = ">=3.11"
+dependencies = [
+    "aiogram==3.34.0",
+    "aiosqlite>=0.20,<1",
+    "pydantic-settings>=2.4,<3",
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC"]

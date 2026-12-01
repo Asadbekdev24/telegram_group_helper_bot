@@ -1,0 +1,258 @@
+"""Test harness: a fake Bot API session and fake HTTP sources, so the real dispatcher,
+handlers, middlewares and DB run end-to-end without network access."""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from aiogram import Bot, Dispatcher
+from aiogram.client.session.base import BaseSession
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    DeleteMessage,
+    EditMessageText,
+    GetChatAdministrators,
+    GetMe,
+    SendMessage,
+    TelegramMethod,
+)
+from aiogram.types import (
+    CallbackQuery,
+    Chat,
+    ChatMemberAdministrator,
+    ChatMemberLeft,
+    ChatMemberMember,
+    ChatMemberOwner,
+    ChatMemberUpdated,
+    Message,
+    Update,
+    User,
+)
+
+from app.config import Settings
+from app.db.database import Database
+from app.main import build_dispatcher, create_bot
+from app.services.http import HttpClient
+from app.services.scheduler import Scheduler
+from app.services.tasks import TaskRunner
+
+FIXTURES: dict[str, Any] = {
+    "api.open-meteo.com": {
+        "current": {
+            "temperature_2m": 7.4,
+            "apparent_temperature": 4.9,
+            "relative_humidity_2m": 61,
+            "wind_speed_10m": 3.2,
+            "weather_code": 2,
+        },
+        "daily": {
+            "temperature_2m_max": [11.0],
+            "temperature_2m_min": [2.0],
+            "precipitation_probability_max": [10],
+        },
+    },
+    "geocoding-api.open-meteo.com": {
+        "results": [
+            {
+                "name": "Samarqand",
+                "latitude": 39.65,
+                "longitude": 66.96,
+                "timezone": "Asia/Samarkand",
+            }
+        ]
+    },
+    "cbu.uz": [
+        {"Ccy": "USD", "Nominal": "1", "Rate": "12850.55", "Diff": "-10.12", "Date": "30.11.2026"},
+        {"Ccy": "EUR", "Nominal": "1", "Rate": "13900.10", "Diff": "5.5", "Date": "30.11.2026"},
+        {"Ccy": "RUB", "Nominal": "1", "Rate": "160.20", "Diff": "0", "Date": "30.11.2026"},
+    ],
+    "api.coingecko.com": {
+        "bitcoin": {"usd": 97123.45, "usd_24h_change": 1.234},
+        "ethereum": {"usd": 3456.7, "usd_24h_change": -0.5},
+    },
+}
+
+TAXI_URL = "https://t.me/test_taxi_bot"
+BOT_ID = 1000
+ADMIN = User(id=1, is_bot=False, first_name="Admin")
+MEMBER = User(id=2, is_bot=False, first_name="Member")
+GROUP = Chat(id=-100500, type="supergroup", title="Test Group")
+
+
+class FakeHttp(HttpClient):
+    def __init__(self) -> None:
+        super().__init__(timeout=1)
+        self.calls: list[str] = []
+        self.fail = False
+
+    async def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
+        from app.services.http import DataSourceError
+
+        self.calls.append(url)
+        if self.fail:
+            raise DataSourceError("offline")
+        host = url.split("/")[2]
+        return FIXTURES[host]
+
+
+class FakeSession(BaseSession):
+    """Records every Bot API call and returns plausible results."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.requests: list[TelegramMethod[Any]] = []
+        self.admin_ids: set[int] = {ADMIN.id}
+        self._ids = itertools.count(10_000)
+
+    async def close(self) -> None:
+        pass
+
+    async def stream_content(self, *args: Any, **kwargs: Any) -> AsyncIterator[bytes]:  # type: ignore[override]
+        raise NotImplementedError
+        yield b""
+
+    async def make_request(
+        self,
+        bot: Bot,
+        method: TelegramMethod[Any],
+        timeout: int | None = None,  # noqa: ASYNC109 (aiogram signature)
+    ) -> Any:
+        self.requests.append(method)
+        if isinstance(method, GetMe):
+            return User(id=BOT_ID, is_bot=True, first_name="Helper", username="helper_bot")
+        if isinstance(method, GetChatAdministrators):
+            return [
+                ChatMemberOwner(user=User(id=uid, is_bot=False, first_name="A"), is_anonymous=False)
+                for uid in self.admin_ids
+            ]
+        if isinstance(method, SendMessage | EditMessageText):
+            chat_id = method.chat_id
+            return Message(
+                message_id=next(self._ids),
+                date=datetime.now(),
+                chat=Chat(id=int(chat_id or 0), type="supergroup"),
+                text=method.text,
+            )
+        if isinstance(method, DeleteMessage | AnswerCallbackQuery):
+            return True
+        return True
+
+    # Convenience accessors -------------------------------------------------------------
+    def sent(self) -> list[SendMessage]:
+        return [r for r in self.requests if isinstance(r, SendMessage)]
+
+    def of(self, kind: type) -> list[Any]:
+        return [r for r in self.requests if isinstance(r, kind)]
+
+    def clear(self) -> None:
+        self.requests.clear()
+
+
+@dataclass
+class Harness:
+    bot: Bot
+    dp: Dispatcher
+    session: FakeSession
+    http: FakeHttp
+    scheduler: Scheduler
+    runner: TaskRunner
+    db: Database
+    _ids: itertools.count = field(default_factory=lambda: itertools.count(1))
+
+    async def feed(self, **update: Any) -> None:
+        await self.dp.feed_update(self.bot, Update(update_id=next(self._ids), **update))
+
+    async def message(
+        self, text: str, user: User = ADMIN, chat: Chat = GROUP, **kw: Any
+    ) -> Message:
+        msg = Message(
+            message_id=next(self._ids),
+            date=datetime.now(),
+            chat=chat,
+            from_user=user,
+            text=text,
+            **kw,
+        ).as_(self.bot)
+        await self.feed(message=msg)
+        return msg
+
+    async def command(self, text: str, user: User = ADMIN, chat: Chat = GROUP) -> Message:
+        from aiogram.types import MessageEntity
+
+        cmd_len = len(text.split()[0])
+        return await self.message(
+            text, user, chat, entities=[MessageEntity(type="bot_command", offset=0, length=cmd_len)]
+        )
+
+    async def callback(self, data: str, user: User = ADMIN, message_text: str = "panel") -> None:
+        msg = Message(message_id=999, date=datetime.now(), chat=GROUP, text=message_text)
+        query = CallbackQuery(
+            id=str(next(self._ids)), from_user=user, chat_instance="ci", data=data, message=msg
+        )
+        await self.feed(callback_query=query)
+
+    async def join(self, user: User) -> None:
+        event = ChatMemberUpdated(
+            chat=GROUP,
+            from_user=user,
+            date=datetime.now(),
+            old_chat_member=ChatMemberLeft(user=user),
+            new_chat_member=ChatMemberMember(user=user),
+        )
+        await self.feed(chat_member=event)
+
+    async def promote(self, user: User) -> None:
+        event = ChatMemberUpdated(
+            chat=GROUP,
+            from_user=ADMIN,
+            date=datetime.now(),
+            old_chat_member=ChatMemberMember(user=user),
+            new_chat_member=ChatMemberAdministrator(
+                user=user, can_be_edited=False, is_anonymous=False, can_manage_chat=True,
+                can_delete_messages=True, can_manage_video_chats=False, can_restrict_members=True,
+                can_promote_members=False, can_change_info=False, can_invite_users=True,
+                can_post_stories=False, can_edit_stories=False, can_delete_stories=False,
+                can_send_welcome_messages=False,
+            ),
+        )  # fmt: skip
+        await self.feed(chat_member=event)
+
+
+def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
+    values: dict[str, Any] = {
+        "bot_token": "42:TEST",
+        "db_path": tmp_path / "test.db",
+        "taxi_bot_url": TAXI_URL,
+        "welcome_batch_delay": 0.05,
+        "info_command_cooldown": 60,
+        "crypto_ids": ["bitcoin", "ethereum"],
+        "currencies": ["USD", "EUR", "RUB"],
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, **values)  # type: ignore[call-arg]
+
+
+@pytest.fixture
+async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
+    config = make_settings(tmp_path)
+    session = FakeSession()
+    bot = create_bot(config, session=session)
+    db = Database(config.db_path)
+    await db.connect()
+    http = FakeHttp()
+    runner = TaskRunner()
+    dp, scheduler = build_dispatcher(bot, config, db, http, runner)
+    yield Harness(bot, dp, session, http, scheduler, runner, db)
+    await runner.shutdown()
+    await db.close()
+    # Handler modules own module-level routers, which aiogram lets attach to one parent
+    # only; detach them so the next test can build a fresh dispatcher.
+    for root in dp.sub_routers:
+        for child in root.sub_routers:
+            child._parent_router = None

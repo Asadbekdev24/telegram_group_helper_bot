@@ -1,0 +1,173 @@
+"""Composition root: builds every dependency once and starts long polling."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.types import (
+    BotCommand,
+    BotCommandScopeAllChatAdministrators,
+    BotCommandScopeAllGroupChats,
+    BotCommandScopeAllPrivateChats,
+    ErrorEvent,
+)
+
+from app.config import Settings, get_settings
+from app.db.database import Database
+from app.db.models import PostKind
+from app.db.repositories import ChatDefaults, ChatRepository, ScheduleRepository
+from app.handlers import build_root_router
+from app.middlewares import ChatSettingsMiddleware
+from app.services.admins import AdminCache
+from app.services.cooldown import Cooldown
+from app.services.http import HttpClient
+from app.services.promo import PromoFooterMiddleware, build_footer
+from app.services.providers import ContentService
+from app.services.providers.crypto import CryptoProvider
+from app.services.providers.currency import CurrencyProvider
+from app.services.providers.weather import WeatherProvider
+from app.services.scheduler import Scheduler
+from app.services.tasks import MessageJanitor, TaskRunner
+from app.services.welcome import WelcomeService
+
+logger = logging.getLogger(__name__)
+
+# Only subscribe to update types the bot actually handles: less traffic, less CPU.
+ALLOWED_UPDATES = ["message", "callback_query", "chat_member", "my_chat_member"]
+
+MEMBER_COMMANDS = [
+    BotCommand(command="weather", description="Ob-havo"),
+    BotCommand(command="rates", description="Valyuta kurslari"),
+    BotCommand(command="crypto", description="Kripto narxlari"),
+    BotCommand(command="help", description="Yordam"),
+]
+ADMIN_COMMANDS = [
+    *MEMBER_COMMANDS,
+    BotCommand(command="settings", description="Sozlamalar"),
+    BotCommand(command="setwelcome", description="Kutib olish matni"),
+    BotCommand(command="setcity", description="Ob-havo shahri"),
+    BotCommand(command="addpost", description="Rejalashtirilgan xabar qo'shish"),
+    BotCommand(command="posts", description="Rejalashtirilgan xabarlar"),
+]
+
+
+def build_content_service(
+    config: Settings, http: HttpClient
+) -> tuple[ContentService, WeatherProvider]:
+    weather = WeatherProvider(http)
+    content = ContentService(
+        {
+            PostKind.WEATHER: weather,
+            PostKind.RATES: CurrencyProvider(http, config.currencies),
+            PostKind.CRYPTO: CryptoProvider(http, config.crypto_ids),
+        }
+    )
+    return content, weather
+
+
+async def _set_commands(bot: Bot) -> None:
+    await bot.set_my_commands(MEMBER_COMMANDS, scope=BotCommandScopeAllPrivateChats())
+    await bot.set_my_commands(MEMBER_COMMANDS, scope=BotCommandScopeAllGroupChats())
+    await bot.set_my_commands(ADMIN_COMMANDS, scope=BotCommandScopeAllChatAdministrators())
+
+
+async def _on_error(event: ErrorEvent) -> bool:
+    logger.error("Unhandled error in update %s", event.update.update_id, exc_info=event.exception)
+    return True
+
+
+def create_bot(config: Settings, **kwargs: Any) -> Bot:
+    bot = Bot(
+        token=config.bot_token.get_secret_value(),
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True),
+        **kwargs,
+    )
+    bot.session.middleware(
+        PromoFooterMiddleware(
+            build_footer(config.taxi_bot_text, config.taxi_bot_url, config.taxi_bot_link_text)
+        )
+    )
+    return bot
+
+
+def build_dispatcher(
+    bot: Bot, config: Settings, db: Database, http: HttpClient, runner: TaskRunner
+) -> tuple[Dispatcher, Scheduler]:
+    """Wire every service and handler. Shared by `main()` and the test-suite."""
+    chats = ChatRepository(
+        db,
+        ChatDefaults(
+            city=config.default_city,
+            latitude=config.default_latitude,
+            longitude=config.default_longitude,
+            timezone=config.default_timezone,
+        ),
+    )
+    schedules = ScheduleRepository(db)
+    content, weather = build_content_service(config, http)
+    janitor = MessageJanitor(bot, runner)
+    scheduler = Scheduler(bot, chats, schedules, content)
+
+    dp = Dispatcher(
+        # Injected into handlers/filters by parameter name.
+        config=config,
+        chats=chats,
+        schedules=schedules,
+        content=content,
+        weather=weather,
+        janitor=janitor,
+        admins=AdminCache(bot),
+        info_cooldown=Cooldown(config.info_command_cooldown),
+        welcome=WelcomeService(bot, chats, runner, janitor, config.welcome_batch_delay),
+    )
+    settings_mw = ChatSettingsMiddleware(chats)
+    dp.message.middleware(settings_mw)
+    dp.callback_query.middleware(settings_mw)
+    dp.chat_member.middleware(settings_mw)
+    dp.errors.register(_on_error)
+    dp.include_router(build_root_router())
+    return dp, scheduler
+
+
+async def main() -> None:
+    config = get_settings()
+    logging.basicConfig(
+        level=config.log_level.upper(),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    if not config.taxi_bot_url:
+        logger.warning("TAXI_BOT_URL is empty: messages are sent without the taxi promo footer")
+
+    bot = create_bot(config)
+    db = Database(config.db_path)
+    await db.connect()
+    http = HttpClient(config.http_timeout)
+    runner = TaskRunner()
+    dp, scheduler = build_dispatcher(bot, config, db, http, runner)
+
+    async def on_startup() -> None:
+        await _set_commands(bot)
+        scheduler.start()
+        me = await bot.me()
+        logger.info("Bot @%s started", me.username)
+
+    async def on_shutdown() -> None:
+        await scheduler.stop()
+        await runner.shutdown()
+
+    dp.startup.register(on_startup)
+    dp.shutdown.register(on_shutdown)
+
+    try:
+        await bot.delete_webhook(drop_pending_updates=True)
+        await dp.start_polling(bot, allowed_updates=ALLOWED_UPDATES)
+    finally:
+        # Runs even if startup fails, so the aiosqlite thread never keeps the process alive.
+        await http.close()
+        await db.close()
+        await bot.session.close()
+        logger.info("Bot stopped")
