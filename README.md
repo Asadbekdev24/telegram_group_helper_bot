@@ -9,7 +9,7 @@ on **Python 3.11+** and **aiogram 3.34**.
 |---|---|---|
 | **Join/leave cleanup** | Deletes "X joined" / "X left" service messages. | ✅ |
 | **Welcome new members** | Greets new members with information about the group. Admins can customise the text. Joins that arrive in a burst get one combined message. The previous welcome is removed, and the welcome deletes itself after a configurable time. | ✅ |
-| **Info commands** | `/weather`, `/rates` (Central Bank of Uzbekistan), `/crypto` (CoinGecko). Results are cached, and each command can be used once per minute per group. | ✅ |
+| **Info commands** | `/weather`, `/rates` (National Bank of Uzbekistan, buy/sell), `/crypto` (CoinGecko). Weather and crypto are cached; exchange rates are fetched once a day (08:00) and shown with their update time. Each command can be used once per minute per group. | ✅ |
 | **Scheduled posts** | Admins schedule daily weather, rates or crypto posts, or a custom text announcement, at a time in the group's timezone. | ✅ |
 | **Taxi-bot promotion** | A short description of the taxi bot and its link are added to the bottom of **every** message the bot sends. | via `.env` |
 
@@ -115,7 +115,7 @@ The info commands and the scheduler pick it up automatically.
   does no DB reads.
 - **Admin lists are cached** per group for 10 minutes, and the cache is cleared when the
   bot sees a promotion or demotion.
-- **External data is cached** (weather 15 min, rates 30 min, crypto 5 min) with
+- **External data is cached** (weather 15 min, crypto 5 min; exchange rates once a day at 08:00, saved in SQLite so a restart does not refetch) with
   single-flight loading. When 50 groups get an 08:00 weather post, there is at most one
   upstream request per city.
 - **Bursts are absorbed.** Join floods produce one welcome message. Info commands have a
@@ -123,7 +123,7 @@ The info commands and the scheduler pick it up automatically.
 - **SQLite in WAL mode with a single connection.** There is no database server to run.
   It idles at roughly 40–60 MB RAM.
 
-All data sources are free and need no API keys: Open-Meteo, cbu.uz and CoinGecko.
+All data sources are free and need no API keys: Open-Meteo, nbu.uz and CoinGecko.
 
 ## Development
 

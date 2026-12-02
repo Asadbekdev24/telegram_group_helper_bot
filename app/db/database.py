@@ -44,6 +44,13 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX idx_schedules_chat ON schedules(chat_id);
     """,
+    """
+    CREATE TABLE snapshots (
+        key        TEXT PRIMARY KEY,
+        fetched_at TEXT NOT NULL,
+        payload    TEXT NOT NULL
+    );
+    """,
 ]
 
 

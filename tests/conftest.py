@@ -111,6 +111,7 @@ class FakeHttp(HttpClient):
         url: str,
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+        total_timeout: float | None = None,
     ) -> Any:
         from app.services.http import DataSourceError
 

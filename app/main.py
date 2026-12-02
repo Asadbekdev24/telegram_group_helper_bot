@@ -19,7 +19,12 @@ from aiogram.types import (
 from app.config import Settings, get_settings
 from app.db.database import Database
 from app.db.models import PostKind
-from app.db.repositories import ChatDefaults, ChatRepository, ScheduleRepository
+from app.db.repositories import (
+    ChatDefaults,
+    ChatRepository,
+    ScheduleRepository,
+    SnapshotRepository,
+)
 from app.handlers import build_root_router
 from app.middlewares import ChatSettingsMiddleware
 from app.services.admins import AdminCache
@@ -56,17 +61,24 @@ ADMIN_COMMANDS = [
 
 
 def build_content_service(
-    config: Settings, http: HttpClient
-) -> tuple[ContentService, WeatherProvider]:
+    config: Settings, http: HttpClient, db: Database
+) -> tuple[ContentService, WeatherProvider, CurrencyProvider]:
     weather = WeatherProvider(http)
+    rates = CurrencyProvider(
+        http,
+        config.currencies,
+        SnapshotRepository(db),
+        config.default_timezone,
+        config.rates_refresh_time,
+    )
     content = ContentService(
         {
             PostKind.WEATHER: weather,
-            PostKind.RATES: CurrencyProvider(http, config.currencies),
+            PostKind.RATES: rates,
             PostKind.CRYPTO: CryptoProvider(http, config.crypto_ids),
         }
     )
-    return content, weather
+    return content, weather, rates
 
 
 async def _set_commands(bot: Bot) -> None:
@@ -108,7 +120,7 @@ def build_dispatcher(
         ),
     )
     schedules = ScheduleRepository(db)
-    content, weather = build_content_service(config, http)
+    content, weather, rates = build_content_service(config, http, db)
     janitor = MessageJanitor(bot, runner)
     scheduler = Scheduler(bot, chats, schedules, content)
 
@@ -119,6 +131,7 @@ def build_dispatcher(
         schedules=schedules,
         content=content,
         weather=weather,
+        rates=rates,
         janitor=janitor,
         admins=AdminCache(bot),
         info_cooldown=Cooldown(config.info_command_cooldown),
@@ -152,6 +165,7 @@ async def main() -> None:
     async def on_startup() -> None:
         await _set_commands(bot)
         scheduler.start()
+        runner.spawn(dp["rates"].refresh_loop(), name="rates-refresh")
         me = await bot.me()
         logger.info("Bot @%s started", me.username)
 

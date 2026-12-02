@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from app.utils import parse_hhmm
+
 
 def _split_csv(value: object) -> object:
     if isinstance(value, str):
@@ -44,6 +46,8 @@ class Settings(BaseSettings):
         default_factory=lambda: ["bitcoin", "ethereum", "the-open-network", "tether"]
     )
     http_timeout: float = 10.0
+    # Exchange rates are fetched once a day at this time (default timezone) and then reused.
+    rates_refresh_time: str = "08:00"
 
     # Behaviour tuning.
     info_command_cooldown: int = 60  # seconds between identical info commands in one chat
@@ -51,6 +55,14 @@ class Settings(BaseSettings):
     max_schedules_per_chat: int = 20
 
     _split = field_validator("currencies", "crypto_ids", mode="before")(_split_csv)
+
+    @field_validator("rates_refresh_time")
+    @classmethod
+    def _validate_refresh_time(cls, value: str) -> str:
+        hhmm = parse_hhmm(value)
+        if hhmm is None:
+            raise ValueError("RATES_REFRESH_TIME must look like 08:00")
+        return hhmm
 
     @field_validator("default_timezone")
     @classmethod

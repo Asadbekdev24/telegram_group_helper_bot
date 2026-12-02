@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
 import aiosqlite
@@ -194,5 +195,30 @@ class ScheduleRepository:
     async def mark_sent(self, schedule_id: int, stamp: str) -> None:
         await self._db.conn.execute(
             "UPDATE schedules SET last_sent = ? WHERE id = ?", (stamp, schedule_id)
+        )
+        await self._db.conn.commit()
+
+
+class SnapshotRepository:
+    """Last successfully fetched copy of slow-changing external data (e.g. daily rates)."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    async def get(self, key: str) -> tuple[datetime, str] | None:
+        async with self._db.conn.execute(
+            "SELECT fetched_at, payload FROM snapshots WHERE key = ?", (key,)
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return datetime.fromisoformat(row["fetched_at"]).astimezone(UTC), row["payload"]
+
+    async def save(self, key: str, fetched_at: datetime, payload: str) -> None:
+        await self._db.conn.execute(
+            "INSERT INTO snapshots (key, fetched_at, payload) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET fetched_at = excluded.fetched_at, "
+            "payload = excluded.payload",
+            (key, fetched_at.astimezone(UTC).isoformat(), payload),
         )
         await self._db.conn.commit()

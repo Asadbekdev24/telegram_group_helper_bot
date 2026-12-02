@@ -39,9 +39,15 @@ class HttpClient:
         url: str,
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+        total_timeout: float | None = None,
     ) -> Any:
+        extra: dict[str, Any] = {}
+        if total_timeout is not None:
+            extra["timeout"] = aiohttp.ClientTimeout(total=total_timeout)
         try:
-            async with self._get_session().get(url, params=params, headers=headers) as resp:
+            async with self._get_session().get(
+                url, params=params, headers=headers, **extra
+            ) as resp:
                 resp.raise_for_status()
                 return await resp.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:

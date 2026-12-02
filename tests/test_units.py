@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,15 +11,20 @@ from aiogram.methods import SendMessage
 
 from app.db.database import Database
 from app.db.models import Feature, PostKind, Schedule
-from app.db.repositories import ChatDefaults, ChatRepository, ScheduleRepository
+from app.db.repositories import (
+    ChatDefaults,
+    ChatRepository,
+    ScheduleRepository,
+    SnapshotRepository,
+)
 from app.services.http import DataSourceError, TTLCache
 from app.services.promo import PromoFooterMiddleware, build_footer
 from app.services.providers.crypto import format_quotes, parse_quotes
-from app.services.providers.currency import format_rates, parse_rates
+from app.services.providers.currency import CurrencyProvider, format_rates, parse_rates
 from app.services.providers.weather import format_weather, parse_forecast
 from app.services.scheduler import due_stamp
 from app.utils import parse_hhmm
-from tests.conftest import FIXTURES
+from tests.conftest import FIXTURES, FakeHttp
 
 
 @pytest.mark.parametrize(
@@ -142,3 +147,68 @@ async def test_repositories(db: Database, tmp_path: Path) -> None:
     await db2.connect()
     assert await ChatRepository(db2, ChatDefaults("x", 0, 0, "UTC")).get(-1001) is not None
     await db2.close()
+
+
+class _Clock:
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def _rates_provider(db: Database, http: FakeHttp, clock: _Clock) -> CurrencyProvider:
+    return CurrencyProvider(
+        http, ["USD", "EUR"], SnapshotRepository(db), "Asia/Tashkent", "08:00", now=clock
+    )
+
+
+async def test_rates_fetched_once_per_day_and_show_update_time(db: Database) -> None:
+    http = FakeHttp()
+    clock = _Clock(datetime(2026, 12, 2, 3, 30, tzinfo=UTC))  # 08:30 Tashkent
+    chats = ChatRepository(db, ChatDefaults("Toshkent", 41.3, 69.2, "Asia/Tashkent"))
+    chat = await chats.get_or_create(-1, "G")
+    provider = _rates_provider(db, http, clock)
+
+    first = await provider.render(chat)
+    assert "12 800.00" in first and "Yangilangan: 02.12.2026 08:30" in first
+
+    clock.now += timedelta(hours=6)  # still the same day's slot: no new request
+    assert await provider.render(chat) == first
+    assert len(http.calls) == 1
+
+    # A restarted bot reads the saved snapshot instead of calling NBU again.
+    restarted = _rates_provider(db, http, clock)
+    assert await restarted.render(chat) == first
+    assert len(http.calls) == 1
+
+    clock.now = datetime(2026, 12, 3, 3, 1, tzinfo=UTC)  # next day, after 08:00
+    await provider.render(chat)
+    assert len(http.calls) == 2
+
+
+async def test_rates_serve_old_snapshot_when_nbu_is_down(db: Database) -> None:
+    http = FakeHttp()
+    clock = _Clock(datetime(2026, 12, 2, 4, 0, tzinfo=UTC))
+    chats = ChatRepository(db, ChatDefaults("Toshkent", 41.3, 69.2, "Asia/Tashkent"))
+    chat = await chats.get_or_create(-1, "G")
+    provider = _rates_provider(db, http, clock)
+    await provider.render(chat)
+
+    http.fail = True
+    clock.now = datetime(2026, 12, 3, 4, 0, tzinfo=UTC)
+    text = await provider.render(chat)  # stale but better than an error
+    assert "12 800.00" in text and "Yangilangan: 02.12.2026 09:00" in text
+    calls = len(http.calls)
+    await provider.render(chat)  # failure back-off: NBU is not hammered
+    assert len(http.calls) == calls
+
+
+async def test_rates_without_any_snapshot_raise_when_nbu_is_down(db: Database) -> None:
+    http = FakeHttp()
+    http.fail = True
+    chats = ChatRepository(db, ChatDefaults("Toshkent", 41.3, 69.2, "Asia/Tashkent"))
+    chat = await chats.get_or_create(-1, "G")
+    provider = _rates_provider(db, http, _Clock(datetime(2026, 12, 2, 4, 0, tzinfo=UTC)))
+    with pytest.raises(DataSourceError):
+        await provider.render(chat)
