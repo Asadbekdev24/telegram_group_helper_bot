@@ -1,4 +1,4 @@
-"""Official exchange rates from the Central Bank of Uzbekistan (cbu.uz, no API key)."""
+"""Individual buy/sell exchange rates from the National Bank of Uzbekistan (nbu.uz)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 from app.db.models import ChatSettings
 from app.services.http import DataSourceError, HttpClient, TTLCache
 
-CBU_URL = "https://cbu.uz/uz/arkhiv-kursov-valyut/json/"
+NBU_URL = "https://nbu.uz/uz/exchange-rates/json/"
 
 _FLAGS = {
     "USD": "🇺🇸", "EUR": "🇪🇺", "RUB": "🇷🇺", "KZT": "🇰🇿", "CNY": "🇨🇳", "GBP": "🇬🇧",
@@ -20,30 +20,34 @@ _FLAGS = {
 @dataclass(frozen=True, slots=True)
 class Rate:
     code: str
-    nominal: int
-    rate: float  # UZS per `nominal` units
-    diff: float
-    date: str
+    title: str
+    buy: float   # sotib olish kursi (UZS)
+    sell: float  # sotish kursi (UZS)
 
 
 def parse_rates(data: list[dict[str, Any]]) -> dict[str, Rate]:
     if not isinstance(data, list):
-        raise DataSourceError("Unexpected CBU payload")
+        raise DataSourceError("Unexpected NBU payload")
     rates: dict[str, Rate] = {}
     for item in data:
         try:
-            code = item["Ccy"].upper()
+            code = str(item.get("code") or "").upper()
+            if not code:
+                continue
+            buy = item.get("nbu_buy_price")
+            sell = item.get("nbu_sell_price")
+            if buy is None or sell is None:
+                continue
             rates[code] = Rate(
                 code=code,
-                nominal=int(item.get("Nominal") or 1),
-                rate=float(item["Rate"]),
-                diff=float(item.get("Diff") or 0),
-                date=str(item.get("Date", "")),
+                title=str(item.get("title") or code),
+                buy=float(buy),
+                sell=float(sell),
             )
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     if not rates:
-        raise DataSourceError("CBU payload contained no rates")
+        raise DataSourceError("NBU payload contained no rates")
     return rates
 
 
@@ -53,14 +57,13 @@ def _money(value: float) -> str:
 
 def format_rates(rates: dict[str, Rate], codes: list[str]) -> str:
     selected = [rates[c] for c in codes if c in rates]
-    date = selected[0].date if selected else ""
-    lines = [f"💱 <b>Valyuta kurslari</b> (MB, {date})", ""]
+    lines = ["💱 <b>Valyuta kurslari (Milliy bank)</b>", ""]
     for r in selected:
-        arrow = "🔺" if r.diff > 0 else "🔻" if r.diff < 0 else "▫️"
-        unit = f"{r.nominal} {r.code}" if r.nominal != 1 else f"1 {r.code}"
+        flag = _FLAGS.get(r.code, "💵")
         lines.append(
-            f"{_FLAGS.get(r.code, '💵')} {unit} = <b>{_money(r.rate)}</b> so'm"
-            f" {arrow} {r.diff:+.2f}"
+            f"{flag} <b>{r.code}</b>\n"
+            f"  📥 Sotib olish: <b>{_money(r.buy)}</b> so'm\n"
+            f"  📤 Sotish: <b>{_money(r.sell)}</b> so'm"
         )
     return "\n".join(lines)
 
@@ -75,9 +78,9 @@ class CurrencyProvider:
 
     async def fetch(self) -> dict[str, Rate]:
         async def load() -> dict[str, Rate]:
-            return parse_rates(await self._http.get_json(CBU_URL))
+            return parse_rates(await self._http.get_json(NBU_URL))
 
-        return await self._cache.get("cbu", load)
+        return await self._cache.get("nbu", load)
 
     async def render(self, chat: ChatSettings) -> str:
         return format_rates(await self.fetch(), self._codes)

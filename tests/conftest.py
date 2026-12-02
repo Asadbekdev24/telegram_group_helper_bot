@@ -67,10 +67,10 @@ FIXTURES: dict[str, Any] = {
             }
         ]
     },
-    "cbu.uz": [
-        {"Ccy": "USD", "Nominal": "1", "Rate": "12850.55", "Diff": "-10.12", "Date": "30.11.2026"},
-        {"Ccy": "EUR", "Nominal": "1", "Rate": "13900.10", "Diff": "5.5", "Date": "30.11.2026"},
-        {"Ccy": "RUB", "Nominal": "1", "Rate": "160.20", "Diff": "0", "Date": "30.11.2026"},
+    "nbu.uz": [
+        {"code": "USD", "title": "AQSH dollari", "nbu_buy_price": "12800.00", "nbu_sell_price": "12900.55"},
+        {"code": "EUR", "title": "EVRO", "nbu_buy_price": "13850.10", "nbu_sell_price": "13950.00"},
+        {"code": "RUB", "title": "Rossiya rubli", "nbu_buy_price": "158.20", "nbu_sell_price": "163.50"},
     ],
     "api.coingecko.com": {
         "bitcoin": {"usd": 97123.45, "usd_24h_change": 1.234},

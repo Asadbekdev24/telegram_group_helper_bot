@@ -38,9 +38,13 @@ def test_weather_parse_and_format() -> None:
 
 
 def test_rates_parse_and_format() -> None:
-    rates = parse_rates(FIXTURES["cbu.uz"])
+    rates = parse_rates(FIXTURES["nbu.uz"])
     text = format_rates(rates, ["USD", "EUR", "XXX"])
-    assert "12 850.55" in text and "🔻" in text and "🔺" in text and "XXX" not in text
+    assert "12 800.00" in text   # buy
+    assert "12 900.55" in text   # sell
+    assert "Sotib olish" in text
+    assert "Sotish" in text
+    assert "XXX" not in text
     with pytest.raises(DataSourceError):
         parse_rates([])
 

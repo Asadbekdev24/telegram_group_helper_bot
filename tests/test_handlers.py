@@ -91,7 +91,7 @@ async def test_info_commands_with_cooldown(harness: Harness) -> None:
     texts = [m.text for m in harness.session.sent()]
     assert len(texts) == 3
     assert "Toshkent" in texts[0] and "+7°C" in texts[0]
-    assert "12 850.55" in texts[1]
+    assert "12 800.00" in texts[1] and "Sotib olish" in texts[1]
     assert "BTC" in texts[2] and "97 123.45" in texts[2]
     assert all(TAXI_URL in t for t in texts)
 
