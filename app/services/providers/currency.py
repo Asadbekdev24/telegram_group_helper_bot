@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 from app.db.models import ChatSettings
 from app.services.http import DataSourceError, HttpClient, TTLCache
 
+logger = logging.getLogger(__name__)
+
 NBU_URL = "https://nbu.uz/uz/exchange-rates/json/"
+# nbu.uz rejects non-browser clients, so present a browser-like request.
+_NBU_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
+    "Referer": "https://nbu.uz/uz/jismoniy-shaxslar-valyutalar-kursi",
+}
 
 _FLAGS = {
     "USD": "🇺🇸", "EUR": "🇪🇺", "RUB": "🇷🇺", "KZT": "🇰🇿", "CNY": "🇨🇳", "GBP": "🇬🇧",
@@ -21,12 +33,13 @@ _FLAGS = {
 class Rate:
     code: str
     title: str
-    buy: float   # sotib olish kursi (UZS)
+    buy: float  # sotib olish kursi (UZS)
     sell: float  # sotish kursi (UZS)
 
 
 def parse_rates(data: list[dict[str, Any]]) -> dict[str, Rate]:
     if not isinstance(data, list):
+        logger.warning("Unexpected NBU payload type %s: %.300r", type(data).__name__, data)
         raise DataSourceError("Unexpected NBU payload")
     rates: dict[str, Rate] = {}
     for item in data:
@@ -47,6 +60,7 @@ def parse_rates(data: list[dict[str, Any]]) -> dict[str, Rate]:
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     if not rates:
+        logger.warning("NBU payload has no usable rates; first item: %.300r", data[:1])
         raise DataSourceError("NBU payload contained no rates")
     return rates
 
@@ -78,7 +92,7 @@ class CurrencyProvider:
 
     async def fetch(self) -> dict[str, Rate]:
         async def load() -> dict[str, Rate]:
-            return parse_rates(await self._http.get_json(NBU_URL))
+            return parse_rates(await self._http.get_json(NBU_URL, headers=_NBU_HEADERS))
 
         return await self._cache.get("nbu", load)
 

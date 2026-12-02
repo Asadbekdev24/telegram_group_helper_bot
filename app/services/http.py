@@ -34,9 +34,14 @@ class HttpClient:
             )
         return self._session
 
-    async def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
+    async def get_json(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         try:
-            async with self._get_session().get(url, params=params) as resp:
+            async with self._get_session().get(url, params=params, headers=headers) as resp:
                 resp.raise_for_status()
                 return await resp.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:

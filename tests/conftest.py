@@ -68,9 +68,24 @@ FIXTURES: dict[str, Any] = {
         ]
     },
     "nbu.uz": [
-        {"code": "USD", "title": "AQSH dollari", "nbu_buy_price": "12800.00", "nbu_sell_price": "12900.55"},
-        {"code": "EUR", "title": "EVRO", "nbu_buy_price": "13850.10", "nbu_sell_price": "13950.00"},
-        {"code": "RUB", "title": "Rossiya rubli", "nbu_buy_price": "158.20", "nbu_sell_price": "163.50"},
+        {
+            "code": "USD",
+            "title": "AQSH dollari",
+            "nbu_buy_price": "12800.00",
+            "nbu_sell_price": "12900.55",
+        },
+        {
+            "code": "EUR",
+            "title": "EVRO",
+            "nbu_buy_price": "13850.10",
+            "nbu_sell_price": "13950.00",
+        },
+        {
+            "code": "RUB",
+            "title": "Rossiya rubli",
+            "nbu_buy_price": "158.20",
+            "nbu_sell_price": "163.50",
+        },
     ],
     "api.coingecko.com": {
         "bitcoin": {"usd": 97123.45, "usd_24h_change": 1.234},
@@ -91,7 +106,12 @@ class FakeHttp(HttpClient):
         self.calls: list[str] = []
         self.fail = False
 
-    async def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
+    async def get_json(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         from app.services.http import DataSourceError
 
         self.calls.append(url)

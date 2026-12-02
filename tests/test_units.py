@@ -40,8 +40,8 @@ def test_weather_parse_and_format() -> None:
 def test_rates_parse_and_format() -> None:
     rates = parse_rates(FIXTURES["nbu.uz"])
     text = format_rates(rates, ["USD", "EUR", "XXX"])
-    assert "12 800.00" in text   # buy
-    assert "12 900.55" in text   # sell
+    assert "12 800.00" in text  # buy
+    assert "12 900.55" in text  # sell
     assert "Sotib olish" in text
     assert "Sotish" in text
     assert "XXX" not in text
