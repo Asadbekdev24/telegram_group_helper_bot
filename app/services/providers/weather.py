@@ -53,6 +53,9 @@ class Place:
     timezone: str | None
 
 
+Span = tuple[int, int]  # (start hour, end hour) of a stretch of the day
+
+
 @dataclass(frozen=True, slots=True)
 class RainWindow:
     start_hour: int  # local hour the window starts at
@@ -60,6 +63,15 @@ class RainWindow:
     min_chance: int  # lowest rain probability inside the window, %
     max_chance: int  # highest rain probability inside the window, %
     amount: float | None  # mm expected inside the window, None if the data is missing
+    light: tuple[Span, ...] = ()  # kuchsiz yomg'ir
+    moderate: tuple[Span, ...] = ()  # o'rtacha yomg'ir
+
+
+@dataclass(frozen=True, slots=True)
+class HeavyRain:
+    start_hour: int
+    end_hour: int
+    peak: float  # mm per hour at the strongest hour
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,12 +91,24 @@ class Weather:
     snow_now: float  # cm
     snow_today: float  # cm
     rain_windows: tuple[RainWindow, ...] = ()
+    heavy_rain: tuple[HeavyRain, ...] = ()
 
 
-_RAIN_CODES = frozenset({51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99})
+LIGHT, MODERATE, HEAVY = "light", "moderate", "heavy"
+_LEVEL_LABELS = {LIGHT: "kuchsiz", MODERATE: "o'rtacha", HEAVY: "kuchli"}
+# Rain strength right now, from the WMO weather code.
+_CODE_LEVELS = {
+    **dict.fromkeys((51, 56, 61, 66, 80), LIGHT),
+    **dict.fromkeys((53, 55, 57, 63, 81), MODERATE),
+    **dict.fromkeys((65, 67, 82, 95, 96, 99), HEAVY),
+}
 _SNOW_CODES = frozenset({71, 73, 75, 77, 85, 86})
 _CALM_BELOW = 0.5  # m/s: lighter than this counts as "no wind"
-_HIGH_CHANCE = 50  # % : hours with a rain probability above this are listed
+_HIGH_CHANCE = 70  # % : hours with a rain probability above this are listed
+# Hourly rain strength in mm/h (the usual meteorological bands).
+_MODERATE_FROM = 2.5
+_HEAVY_FROM = 7.6
+_MIN_RAIN = 0.1
 # Direction the wind blows from, in 45-degree sectors starting at north.
 _DIRECTIONS = (
     "shimoldan", "shimoli-sharqdan", "sharqdan", "janubi-sharqdan",
@@ -109,46 +133,92 @@ def _hour_of(stamp: object) -> int | None:
         return None
 
 
-def _rain_windows(data: dict[str, Any]) -> tuple[RainWindow, ...]:
-    """Runs of consecutive hours with rain probability above `_HIGH_CHANCE`, still ahead.
+def _hourly_level(mm: float) -> str | None:
+    if mm >= _HEAVY_FROM:
+        return HEAVY
+    if mm >= _MODERATE_FROM:
+        return MODERATE
+    if mm >= _MIN_RAIN:
+        return LIGHT
+    return None
 
-    Open-Meteo's hourly probability at HH:00 covers the hour *before* it, so a run of
-    stamps 15:00..19:00 is the interval 14:00-19:00.
+
+def _spans(hours: list[int]) -> tuple[Span, ...]:
+    """Merge hourly stamps into intervals. A stamp HH:00 covers the hour before it."""
+    spans: list[list[int]] = []
+    for hour in hours:
+        if spans and spans[-1][1] == hour - 1:
+            spans[-1][1] = hour
+        else:
+            spans.append([hour - 1, hour])
+    return tuple((start, end) for start, end in spans)
+
+
+def _rain_forecast(data: dict[str, Any]) -> tuple[tuple[RainWindow, ...], tuple[HeavyRain, ...]]:
+    """Rainy spells ahead of us (probability above `_HIGH_CHANCE`) with their strength.
+
+    Open-Meteo's hourly values at HH:00 describe the hour *before* it, so stamps
+    15:00..19:00 are the interval 14:00-19:00.
     """
     hourly = data.get("hourly") or {}
     stamps = hourly.get("time") or []
     chances = hourly.get("precipitation_probability") or []
-    amounts = hourly.get("precipitation") or []
-    now_hour = _hour_of(data["current"].get("time"))
+    totals = hourly.get("precipitation") or []
+    rain = hourly.get("rain") or []
+    showers = hourly.get("showers") or []
+
+    def value(values: list[Any], index: int) -> float | None:
+        item = values[index] if index < len(values) else None
+        return None if item is None else float(item)
+
+    stamp_now = data["current"].get("time")
     now_minutes = None
-    if now_hour is not None:
-        now_minutes = now_hour * 60 + int(str(data["current"]["time"])[14:16] or 0)
+    if _hour_of(stamp_now) is not None:
+        now_minutes = _hour_of(stamp_now) * 60 + int(str(stamp_now)[14:16] or 0)  # type: ignore[operator]
 
     windows: list[RainWindow] = []
-    run: list[tuple[int, int, float | None]] = []  # (hour, chance %, mm)
+    heavy: list[HeavyRain] = []
+    run: list[tuple[int, int, float | None, float]] = []  # hour, chance %, total mm, rain mm/h
 
     def close_run() -> None:
         if run:
-            start, end = max(run[0][0] - 1, 0), run[-1][0]
-            ahead = now_minutes is None or now_minutes < end * 60
-            if end > start and ahead:
-                chance_values = [chance for _, chance, _ in run]
-                mm = [amount for _, _, amount in run]
-                total = None if any(a is None for a in mm) else sum(a for a in mm if a is not None)
+            start, end = run[0][0] - 1, run[-1][0]
+            if now_minutes is None or now_minutes < end * 60:
+                ahead = [r for r in run if now_minutes is None or now_minutes < r[0] * 60]
+                by_level: dict[str, list[int]] = {LIGHT: [], MODERATE: [], HEAVY: []}
+                for hour, _, _, mm in ahead:
+                    if (level := _hourly_level(mm)) is not None:
+                        by_level[level].append(hour)
+                mm_at = {hour: mm for hour, _, _, mm in run}
+                for span_start, span_end in _spans(by_level[HEAVY]):
+                    peak = max(mm_at[h] for h in range(span_start + 1, span_end + 1))
+                    heavy.append(HeavyRain(span_start, span_end, peak))
+                amounts = [r[2] for r in run]
+                total = None if any(a is None for a in amounts) else sum(a or 0 for a in amounts)
+                chance_values = [r[1] for r in run]
                 windows.append(
-                    RainWindow(start, end, min(chance_values), max(chance_values), total)
+                    RainWindow(
+                        start,
+                        end,
+                        min(chance_values),
+                        max(chance_values),
+                        total,
+                        _spans(by_level[LIGHT]),
+                        _spans(by_level[MODERATE]),
+                    )
                 )
             run.clear()
 
     for index, (stamp, chance) in enumerate(zip(stamps, chances, strict=False)):
         hour = _hour_of(stamp)
-        if hour is not None and chance is not None and chance > _HIGH_CHANCE:
-            amount = amounts[index] if index < len(amounts) else None
-            run.append((hour, int(chance), None if amount is None else float(amount)))
+        # Stamp 00:00 describes the previous day's last hour, so it never starts a spell.
+        if hour and chance is not None and chance > _HIGH_CHANCE:
+            mm = (value(rain, index) or 0.0) + (value(showers, index) or 0.0)
+            run.append((hour, int(chance), value(totals, index), mm))
         else:
             close_run()
     close_run()
-    return tuple(windows)
+    return tuple(windows), tuple(heavy)
 
 
 def parse_forecast(data: dict[str, Any]) -> Weather:
@@ -158,6 +228,7 @@ def parse_forecast(data: dict[str, Any]) -> Weather:
         chance = _first(daily, "precipitation_probability_max")
         direction = current.get("wind_direction_10m")
         gusts = current.get("wind_gusts_10m")
+        windows, heavy = _rain_forecast(data)
         return Weather(
             temperature=float(current["temperature_2m"]),
             feels_like=float(current["apparent_temperature"]),
@@ -173,7 +244,8 @@ def parse_forecast(data: dict[str, Any]) -> Weather:
             rain_today=_amount(_first(daily, "rain_sum")) + _amount(_first(daily, "showers_sum")),
             snow_now=_amount(current.get("snowfall")),
             snow_today=_amount(_first(daily, "snowfall_sum")),
-            rain_windows=_rain_windows(data),
+            rain_windows=windows,
+            heavy_rain=heavy,
         )
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise DataSourceError(f"Unexpected forecast payload: {exc!r}") from exc
@@ -194,22 +266,40 @@ def _wind_line(w: Weather) -> str:
     return text
 
 
-def _window_line(win: RainWindow) -> str:
+def _fmt_spans(spans: tuple[Span, ...]) -> str:
+    return ", ".join(f"{start:02d}:00–{end:02d}:00" for start, end in spans)
+
+
+def _window_lines(win: RainWindow) -> list[str]:
     if win.min_chance == win.max_chance:
         chance = f"{win.max_chance}%"
     else:
         chance = f"{win.min_chance}–{win.max_chance}%"
-    text = f"• {win.start_hour:02d}:00–{win.end_hour:02d}:00 — ehtimoli {chance}"
+    head = f"• {win.start_hour:02d}:00–{win.end_hour:02d}:00 — ehtimoli {chance}"
     if win.amount is not None:
-        text += f", taxminan {win.amount:.1f} mm"
-    return text
+        head += f", taxminan {win.amount:.1f} mm"
+    lines = [head]
+    if win.light:
+        lines.append(f"   ↳ 🌦 Kuchsiz yomg'ir: {_fmt_spans(win.light)}")
+    if win.moderate:
+        lines.append(f"   ↳ 🌧 O'rtacha yomg'ir: {_fmt_spans(win.moderate)}")
+    return lines
+
+
+def _current_rain_level(w: Weather) -> str | None:
+    level = _CODE_LEVELS.get(w.code)
+    if level is None and w.rain_now > 0:
+        return LIGHT  # measurable rain without a rain weather code is at most light
+    return level
 
 
 def _rain_lines(w: Weather) -> list[str]:
-    raining = w.rain_now > 0 or w.code in _RAIN_CODES
+    level = _current_rain_level(w)
     now = "yo'q"
-    if raining:
-        now = "yog'moqda" + (f" ({w.rain_now:.1f} mm)" if w.rain_now > 0 else "")
+    if level is not None:
+        now = f"yog'moqda, {_LEVEL_LABELS[level]}"
+        if w.rain_now > 0:
+            now += f" ({w.rain_now:.1f} mm)"
     today = f"{w.rain_today:.1f} mm kutilmoqda" if w.rain_today > 0 else "yo'q"
     if w.precipitation_chance:
         today += f" (ehtimoli {w.precipitation_chance}%)"
@@ -217,7 +307,13 @@ def _rain_lines(w: Weather) -> list[str]:
     if w.rain_windows:
         kind = "Yog'in" if w.snow_today > 0 else "Yomg'ir"
         lines.append(f"⏰ {kind} ehtimoli yuqori soatlar:")
-        lines += [_window_line(win) for win in w.rain_windows]
+        for win in w.rain_windows:
+            lines += _window_lines(win)
+        lines += [
+            f"⛈ Kuchli yomg'ir: {hv.start_hour:02d}:00–{hv.end_hour:02d}:00 "
+            f"(soatiga {hv.peak:.1f} mm gacha)"
+            for hv in w.heavy_rain
+        ]
     return lines
 
 
@@ -268,7 +364,7 @@ class WeatherProvider:
                     "rain,showers,snowfall",
                     "daily": "temperature_2m_max,temperature_2m_min,"
                     "precipitation_probability_max,rain_sum,showers_sum,snowfall_sum",
-                    "hourly": "precipitation_probability,precipitation",
+                    "hourly": "precipitation_probability,precipitation,rain,showers",
                     "wind_speed_unit": "ms",
                     "timezone": "auto",
                     "forecast_days": 1,

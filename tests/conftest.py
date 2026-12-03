@@ -69,6 +69,8 @@ FIXTURES: dict[str, Any] = {
             "time": [f"2026-12-03T{hour:02d}:00" for hour in range(24)],
             "precipitation_probability": [10 if hour == 15 else 0 for hour in range(24)],
             "precipitation": [0.0] * 24,
+            "rain": [0.0] * 24,
+            "showers": [0.0] * 24,
         },
     },
     "geocoding-api.open-meteo.com": {
