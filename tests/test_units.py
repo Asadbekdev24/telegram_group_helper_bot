@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -37,9 +38,59 @@ def test_parse_hhmm(raw: str, expected: str | None) -> None:
 
 def test_weather_parse_and_format() -> None:
     text = format_weather("Toshkent", parse_forecast(FIXTURES["api.open-meteo.com"]))
-    assert "+7°C" in text and "Qisman bulutli" in text and "10%" in text
+    assert "+7°C" in text and "Qisman bulutli" in text
+    assert "Shamol: 3.2 m/s, janubi-g'arbdan (zarbalari 6 m/s gacha)" in text
+    assert "Yomg'ir hozir: yo'q" in text
+    assert "Yomg'ir bugun: yo'q (ehtimoli 10%)" in text
+    assert "Qor" not in text  # snow is only mentioned when it is expected
     with pytest.raises(DataSourceError):
         parse_forecast({"current": {}})
+
+
+def _weather_text(current: dict | None = None, daily: dict | None = None) -> str:
+    data = copy.deepcopy(FIXTURES["api.open-meteo.com"])
+    data["current"].update(current or {})
+    data["daily"].update(daily or {})
+    return format_weather("Beshariq", parse_forecast(data))
+
+
+def test_weather_says_no_wind_when_calm() -> None:
+    text = _weather_text({"wind_speed_10m": 0.2})
+    assert "Shamol: yo'q" in text and "m/s" not in text
+
+
+def test_weather_reports_rain_now_and_expected_amount() -> None:
+    text = _weather_text(
+        {"weather_code": 63, "rain": 0.8},
+        {"rain_sum": [4.26], "precipitation_probability_max": [90]},
+    )
+    assert "Yomg'ir hozir: yog'moqda (0.8 mm)" in text
+    assert "Yomg'ir bugun: 4.3 mm kutilmoqda (ehtimoli 90%)" in text
+
+
+def test_weather_without_probability_or_rain_is_plain_no() -> None:
+    text = _weather_text(daily={"precipitation_probability_max": [0]})
+    assert text.endswith("Yomg'ir bugun: yo'q")
+
+
+def test_weather_mentions_snow_when_it_falls() -> None:
+    text = _weather_text({"weather_code": 73, "snowfall": 0.4}, {"snowfall_sum": [2.0]})
+    assert "Yomg'ir hozir: yo'q" in text
+    assert "Qor: hozir yog'moqda, bugun 2.0 sm kutilmoqda" in text
+
+
+@pytest.mark.parametrize(
+    ("degrees", "expected"),
+    [
+        (0, "shimoldan"),
+        (44, "shimoli-sharqdan"),
+        (180, "janubdan"),
+        (270, "g'arbdan"),
+        (359, "shimoldan"),
+    ],
+)
+def test_wind_direction_names(degrees: float, expected: str) -> None:
+    assert expected in _weather_text({"wind_direction_10m": degrees})
 
 
 def test_parse_bank_page_reads_rows_and_ignores_the_sidebar() -> None:

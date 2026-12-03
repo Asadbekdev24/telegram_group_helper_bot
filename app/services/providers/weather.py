@@ -59,29 +59,97 @@ class Weather:
     feels_like: float
     humidity: int
     wind_speed: float  # m/s
+    wind_direction: float | None  # degrees the wind blows FROM
+    wind_gusts: float | None  # m/s
     code: int
     temp_min: float
     temp_max: float
     precipitation_chance: int | None
+    rain_now: float  # mm, rain + showers right now
+    rain_today: float  # mm expected over the whole day
+    snow_now: float  # cm
+    snow_today: float  # cm
+
+
+_RAIN_CODES = frozenset({51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99})
+_SNOW_CODES = frozenset({71, 73, 75, 77, 85, 86})
+_CALM_BELOW = 0.5  # m/s: lighter than this counts as "no wind"
+# Direction the wind blows from, in 45-degree sectors starting at north.
+_DIRECTIONS = (
+    "shimoldan", "shimoli-sharqdan", "sharqdan", "janubi-sharqdan",
+    "janubdan", "janubi-g'arbdan", "g'arbdan", "shimoli-g'arbdan",
+)  # fmt: skip
+
+
+def _amount(value: object) -> float:
+    return float(value) if value is not None else 0.0
+
+
+def _first(daily: dict[str, Any], key: str) -> Any:
+    values = daily.get(key) or [None]
+    return values[0]
 
 
 def parse_forecast(data: dict[str, Any]) -> Weather:
     try:
         current = data["current"]
         daily = data["daily"]
-        chance = daily.get("precipitation_probability_max", [None])[0]
+        chance = _first(daily, "precipitation_probability_max")
+        direction = current.get("wind_direction_10m")
+        gusts = current.get("wind_gusts_10m")
         return Weather(
             temperature=float(current["temperature_2m"]),
             feels_like=float(current["apparent_temperature"]),
             humidity=int(current["relative_humidity_2m"]),
             wind_speed=float(current["wind_speed_10m"]),
+            wind_direction=None if direction is None else float(direction),
+            wind_gusts=None if gusts is None else float(gusts),
             code=int(current["weather_code"]),
             temp_min=float(daily["temperature_2m_min"][0]),
             temp_max=float(daily["temperature_2m_max"][0]),
             precipitation_chance=None if chance is None else int(chance),
+            rain_now=_amount(current.get("rain")) + _amount(current.get("showers")),
+            rain_today=_amount(_first(daily, "rain_sum")) + _amount(_first(daily, "showers_sum")),
+            snow_now=_amount(current.get("snowfall")),
+            snow_today=_amount(_first(daily, "snowfall_sum")),
         )
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise DataSourceError(f"Unexpected forecast payload: {exc!r}") from exc
+
+
+def _direction(degrees: float) -> str:
+    return _DIRECTIONS[int((degrees % 360 + 22.5) // 45) % 8]
+
+
+def _wind_line(w: Weather) -> str:
+    if w.wind_speed < _CALM_BELOW:
+        return "💨 Shamol: yo'q"
+    text = f"💨 Shamol: {w.wind_speed:.1f} m/s"
+    if w.wind_direction is not None:
+        text += f", {_direction(w.wind_direction)}"
+    if w.wind_gusts is not None and w.wind_gusts - w.wind_speed >= 2:
+        text += f" (zarbalari {w.wind_gusts:.0f} m/s gacha)"
+    return text
+
+
+def _rain_lines(w: Weather) -> list[str]:
+    raining = w.rain_now > 0 or w.code in _RAIN_CODES
+    now = "yo'q"
+    if raining:
+        now = "yog'moqda" + (f" ({w.rain_now:.1f} mm)" if w.rain_now > 0 else "")
+    today = f"{w.rain_today:.1f} mm kutilmoqda" if w.rain_today > 0 else "yo'q"
+    if w.precipitation_chance:
+        today += f" (ehtimoli {w.precipitation_chance}%)"
+    return [f"🌧 Yomg'ir hozir: {now}", f"☔️ Yomg'ir bugun: {today}"]
+
+
+def _snow_line(w: Weather) -> str | None:
+    snowing = w.snow_now > 0 or w.code in _SNOW_CODES
+    if not snowing and w.snow_today <= 0:
+        return None
+    now = "yog'moqda" if snowing else "yo'q"
+    today = f"{w.snow_today:.1f} sm kutilmoqda" if w.snow_today > 0 else "yo'q"
+    return f"❄️ Qor: hozir {now}, bugun {today}"
 
 
 def format_weather(city: str, w: Weather) -> str:
@@ -93,10 +161,11 @@ def format_weather(city: str, w: Weather) -> str:
         f"📊 Bugun: {w.temp_min:+.0f}°C … {w.temp_max:+.0f}°C",
         f"☁️ {description}",
         f"💧 Namlik: {w.humidity}%",
-        f"💨 Shamol: {w.wind_speed:.1f} m/s",
+        _wind_line(w),
+        *_rain_lines(w),
     ]
-    if w.precipitation_chance is not None:
-        lines.append(f"☔️ Yog'ingarchilik ehtimoli: {w.precipitation_chance}%")
+    if (snow := _snow_line(w)) is not None:
+        lines.append(snow)
     return "\n".join(lines)
 
 
@@ -117,8 +186,10 @@ class WeatherProvider:
                     "latitude": latitude,
                     "longitude": longitude,
                     "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
-                    "wind_speed_10m,weather_code",
-                    "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                    "wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,"
+                    "rain,showers,snowfall",
+                    "daily": "temperature_2m_max,temperature_2m_min,"
+                    "precipitation_probability_max,rain_sum,showers_sum,snowfall_sum",
                     "wind_speed_unit": "ms",
                     "timezone": "auto",
                     "forecast_days": 1,
