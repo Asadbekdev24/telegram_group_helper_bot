@@ -54,6 +54,13 @@ class Place:
 
 
 @dataclass(frozen=True, slots=True)
+class RainWindow:
+    start_hour: int  # local hour the window starts at
+    end_hour: int  # local hour the window ends at
+    chance: int  # highest rain probability inside the window, %
+
+
+@dataclass(frozen=True, slots=True)
 class Weather:
     temperature: float
     feels_like: float
@@ -69,11 +76,13 @@ class Weather:
     rain_today: float  # mm expected over the whole day
     snow_now: float  # cm
     snow_today: float  # cm
+    rain_windows: tuple[RainWindow, ...] = ()
 
 
 _RAIN_CODES = frozenset({51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99})
 _SNOW_CODES = frozenset({71, 73, 75, 77, 85, 86})
 _CALM_BELOW = 0.5  # m/s: lighter than this counts as "no wind"
+_HIGH_CHANCE = 50  # % : hours with a rain probability above this are listed
 # Direction the wind blows from, in 45-degree sectors starting at north.
 _DIRECTIONS = (
     "shimoldan", "shimoli-sharqdan", "sharqdan", "janubi-sharqdan",
@@ -88,6 +97,49 @@ def _amount(value: object) -> float:
 def _first(daily: dict[str, Any], key: str) -> Any:
     values = daily.get(key) or [None]
     return values[0]
+
+
+def _hour_of(stamp: object) -> int | None:
+    """Hour from an Open-Meteo local timestamp like '2026-12-03T14:00'."""
+    try:
+        return int(str(stamp)[11:13])
+    except ValueError:
+        return None
+
+
+def _rain_windows(data: dict[str, Any]) -> tuple[RainWindow, ...]:
+    """Runs of consecutive hours with rain probability above `_HIGH_CHANCE`, still ahead.
+
+    Open-Meteo's hourly probability at HH:00 covers the hour *before* it, so a run of
+    stamps 15:00..19:00 is the interval 14:00-19:00.
+    """
+    hourly = data.get("hourly") or {}
+    stamps = hourly.get("time") or []
+    chances = hourly.get("precipitation_probability") or []
+    now_hour = _hour_of(data["current"].get("time"))
+    now_minutes = None
+    if now_hour is not None:
+        now_minutes = now_hour * 60 + int(str(data["current"]["time"])[14:16] or 0)
+
+    windows: list[RainWindow] = []
+    run: list[tuple[int, int]] = []
+
+    def close_run() -> None:
+        if run:
+            start, end = max(run[0][0] - 1, 0), run[-1][0]
+            ahead = now_minutes is None or now_minutes < end * 60
+            if end > start and ahead:
+                windows.append(RainWindow(start, end, max(chance for _, chance in run)))
+            run.clear()
+
+    for stamp, chance in zip(stamps, chances, strict=False):
+        hour = _hour_of(stamp)
+        if hour is not None and chance is not None and chance > _HIGH_CHANCE:
+            run.append((hour, int(chance)))
+        else:
+            close_run()
+    close_run()
+    return tuple(windows)
 
 
 def parse_forecast(data: dict[str, Any]) -> Weather:
@@ -112,6 +164,7 @@ def parse_forecast(data: dict[str, Any]) -> Weather:
             rain_today=_amount(_first(daily, "rain_sum")) + _amount(_first(daily, "showers_sum")),
             snow_now=_amount(current.get("snowfall")),
             snow_today=_amount(_first(daily, "snowfall_sum")),
+            rain_windows=_rain_windows(data),
         )
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise DataSourceError(f"Unexpected forecast payload: {exc!r}") from exc
@@ -140,7 +193,15 @@ def _rain_lines(w: Weather) -> list[str]:
     today = f"{w.rain_today:.1f} mm kutilmoqda" if w.rain_today > 0 else "yo'q"
     if w.precipitation_chance:
         today += f" (ehtimoli {w.precipitation_chance}%)"
-    return [f"🌧 Yomg'ir hozir: {now}", f"☔️ Yomg'ir bugun: {today}"]
+    lines = [f"🌧 Yomg'ir hozir: {now}", f"☔️ Yomg'ir bugun: {today}"]
+    if w.rain_windows:
+        kind = "Yog'in" if w.snow_today > 0 else "Yomg'ir"
+        lines.append(f"⏰ {kind} ehtimoli yuqori soatlar:")
+        lines += [
+            f"• {win.start_hour:02d}:00–{win.end_hour:02d}:00 — {win.chance}% gacha"
+            for win in w.rain_windows
+        ]
+    return lines
 
 
 def _snow_line(w: Weather) -> str | None:
@@ -190,6 +251,7 @@ class WeatherProvider:
                     "rain,showers,snowfall",
                     "daily": "temperature_2m_max,temperature_2m_min,"
                     "precipitation_probability_max,rain_sum,showers_sum,snowfall_sum",
+                    "hourly": "precipitation_probability",
                     "wind_speed_unit": "ms",
                     "timezone": "auto",
                     "forecast_days": 1,

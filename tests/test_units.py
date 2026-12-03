@@ -47,11 +47,55 @@ def test_weather_parse_and_format() -> None:
         parse_forecast({"current": {}})
 
 
-def _weather_text(current: dict | None = None, daily: dict | None = None) -> str:
+def _weather_text(
+    current: dict | None = None,
+    daily: dict | None = None,
+    chances: dict[int, int] | None = None,
+) -> str:
+    """`chances` maps hour -> rain probability; the other hours are 0."""
     data = copy.deepcopy(FIXTURES["api.open-meteo.com"])
     data["current"].update(current or {})
     data["daily"].update(daily or {})
+    if chances is not None:
+        data["hourly"]["precipitation_probability"] = [chances.get(h, 0) for h in range(24)]
     return format_weather("Beshariq", parse_forecast(data))
+
+
+RAINY = {15: 60, 16: 80, 17: 90, 18: 85, 19: 70}  # stamps 15:00..19:00 = 14:00-19:00
+
+
+def test_rainy_hours_are_listed_as_a_range_with_peak_chance() -> None:
+    text = _weather_text(chances=RAINY)
+    assert "⏰ Yomg'ir ehtimoli yuqori soatlar:" in text
+    assert "• 14:00–19:00 — 90% gacha" in text
+
+
+def test_separate_rainy_spells_are_listed_separately() -> None:
+    text = _weather_text(chances={3: 55, 4: 60, 15: 75, 16: 95})
+    assert "• 02:00–04:00 — 60% gacha" not in text  # already over at 10:15
+    assert "• 14:00–16:00 — 95% gacha" in text
+    early = _weather_text({"time": "2026-12-03T01:10"}, chances={3: 55, 4: 60, 15: 75, 16: 95})
+    assert "• 02:00–04:00 — 60% gacha" in early and "• 14:00–16:00 — 95% gacha" in early
+
+
+def test_probability_of_exactly_fifty_percent_is_not_high() -> None:
+    assert "ehtimoli yuqori" not in _weather_text(chances={15: 50, 16: 50})
+
+
+def test_rainy_spell_in_progress_is_still_shown_but_a_finished_one_is_not() -> None:
+    assert "14:00–19:00" in _weather_text({"time": "2026-12-03T16:30"}, chances=RAINY)
+    assert "ehtimoli yuqori" not in _weather_text({"time": "2026-12-03T19:20"}, chances=RAINY)
+
+
+def test_missing_hourly_data_is_harmless() -> None:
+    data = copy.deepcopy(FIXTURES["api.open-meteo.com"])
+    del data["hourly"]
+    assert "ehtimoli yuqori" not in format_weather("Beshariq", parse_forecast(data))
+
+
+def test_snow_day_labels_the_spell_as_precipitation() -> None:
+    text = _weather_text({"weather_code": 73}, {"snowfall_sum": [3.0]}, chances=RAINY)
+    assert "⏰ Yog'in ehtimoli yuqori soatlar:" in text
 
 
 def test_weather_says_no_wind_when_calm() -> None:

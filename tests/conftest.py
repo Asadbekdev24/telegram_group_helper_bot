@@ -45,6 +45,7 @@ from app.services.tasks import TaskRunner
 FIXTURES: dict[str, Any] = {
     "api.open-meteo.com": {
         "current": {
+            "time": "2026-12-03T10:15",
             "temperature_2m": 7.4,
             "apparent_temperature": 4.9,
             "relative_humidity_2m": 61,
@@ -63,6 +64,10 @@ FIXTURES: dict[str, Any] = {
             "rain_sum": [0.0],
             "showers_sum": [0.0],
             "snowfall_sum": [0.0],
+        },
+        "hourly": {
+            "time": [f"2026-12-03T{hour:02d}:00" for hour in range(24)],
+            "precipitation_probability": [10 if hour == 15 else 0 for hour in range(24)],
         },
     },
     "geocoding-api.open-meteo.com": {
