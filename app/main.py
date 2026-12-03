@@ -67,9 +67,12 @@ def build_content_service(
     rates = CurrencyProvider(
         http,
         config.currencies,
+        config.rate_banks,
+        config.rates_region,
         SnapshotRepository(db),
         config.default_timezone,
         config.rates_refresh_time,
+        pause_between_banks=config.rates_request_pause,
     )
     content = ContentService(
         {

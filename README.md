@@ -9,7 +9,7 @@ on **Python 3.11+** and **aiogram 3.34**.
 |---|---|---|
 | **Join/leave cleanup** | Deletes "X joined" / "X left" service messages. | ✅ |
 | **Welcome new members** | Greets new members with information about the group. Admins can customise the text. Joins that arrive in a burst get one combined message. The previous welcome is removed, and the welcome deletes itself after a configurable time. | ✅ |
-| **Info commands** | `/weather`, `/rates` (National Bank of Uzbekistan, buy/sell), `/crypto` (CoinGecko). Weather and crypto are cached; exchange rates are fetched once a day (08:00) and shown with their update time. Each command can be used once per minute per group. | ✅ |
+| **Info commands** | `/weather`, `/rates` (buy/sell rates of the local banks, from bank.uz), `/crypto` (CoinGecko). Weather and crypto are cached; bank rates are loaded once a day (08:00) and shown with their update time. Each command can be used once per minute per group. | ✅ |
 | **Scheduled posts** | Admins schedule daily weather, rates or crypto posts, or a custom text announcement, at a time in the group's timezone. | ✅ |
 | **Taxi-bot promotion** | A short description of the taxi bot and its link are added to the bottom of **every** message the bot sends. | via `.env` |
 
@@ -61,6 +61,22 @@ about two minutes so the chat stays clean.
 4. Add the bot to a group and make it an **admin** with the *Delete messages* right.
    Admin status is required to delete service messages and to receive member-join
    updates.
+
+### Bank rates
+
+`/rates` shows the buy/sell rates of the banks listed in `RATE_BANKS` for the currencies in
+`CURRENCIES` (default: USD, RUB, KZT). Each entry is the bank's page name on bank.uz, i.e.
+`https://bank.uz/uz/currency/bank/<name>`. The pages are loaded once a day at
+`RATES_REFRESH_TIME`, stored in SQLite and shown with "Yangilangan: date time".
+
+```env
+RATE_BANKS=nbu,xalq-bank,agrobank,asaka-bank,ipoteka-bank,mikrokreditbank
+CURRENCIES=USD,RUB,KZT
+RATES_REGION=Beshariq
+RATES_REFRESH_TIME=08:00
+```
+
+Supported currencies: USD, EUR, RUB, KZT.
 
 ### Taxi-bot footer
 
@@ -115,7 +131,7 @@ The info commands and the scheduler pick it up automatically.
   does no DB reads.
 - **Admin lists are cached** per group for 10 minutes, and the cache is cleared when the
   bot sees a promotion or demotion.
-- **External data is cached** (weather 15 min, crypto 5 min; exchange rates once a day at 08:00, saved in SQLite so a restart does not refetch) with
+- **External data is cached** (weather 15 min, crypto 5 min; bank rates once a day at 08:00, saved in SQLite so a restart does not reload them) with
   single-flight loading. When 50 groups get an 08:00 weather post, there is at most one
   upstream request per city.
 - **Bursts are absorbed.** Join floods produce one welcome message. Info commands have a
@@ -123,7 +139,7 @@ The info commands and the scheduler pick it up automatically.
 - **SQLite in WAL mode with a single connection.** There is no database server to run.
   It idles at roughly 40–60 MB RAM.
 
-All data sources are free and need no API keys: Open-Meteo, nbu.uz and CoinGecko.
+All data sources are free and need no API keys: Open-Meteo, bank.uz and CoinGecko.
 
 ## Development
 

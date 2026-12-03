@@ -40,8 +40,21 @@ class Settings(BaseSettings):
 
     # Data sources.
     currencies: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["USD", "EUR", "RUB", "KZT", "CNY"]
+        default_factory=lambda: ["USD", "RUB", "KZT"]
     )
+    # bank.uz page slugs (https://bank.uz/uz/currency/bank/<slug>) of the banks to show.
+    rate_banks: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "nbu",
+            "xalq-bank",
+            "agrobank",
+            "asaka-bank",
+            "ipoteka-bank",
+            "mikrokreditbank",
+        ]
+    )
+    rates_region: str = "Beshariq"
+    rates_request_pause: float = 0.5  # seconds between bank.uz page requests
     crypto_ids: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["bitcoin", "ethereum", "the-open-network", "tether"]
     )
@@ -54,7 +67,7 @@ class Settings(BaseSettings):
     welcome_batch_delay: float = 4.0  # join events are batched into one welcome message
     max_schedules_per_chat: int = 20
 
-    _split = field_validator("currencies", "crypto_ids", mode="before")(_split_csv)
+    _split = field_validator("currencies", "crypto_ids", "rate_banks", mode="before")(_split_csv)
 
     @field_validator("rates_refresh_time")
     @classmethod
@@ -77,6 +90,11 @@ class Settings(BaseSettings):
     @classmethod
     def _upper(cls, value: list[str]) -> list[str]:
         return [item.upper() for item in value]
+
+    @field_validator("rate_banks")
+    @classmethod
+    def _lower(cls, value: list[str]) -> list[str]:
+        return [item.lower() for item in value]
 
 
 @lru_cache(maxsize=1)

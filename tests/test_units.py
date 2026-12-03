@@ -20,11 +20,11 @@ from app.db.repositories import (
 from app.services.http import DataSourceError, TTLCache
 from app.services.promo import PromoFooterMiddleware, build_footer
 from app.services.providers.crypto import format_quotes, parse_quotes
-from app.services.providers.currency import CurrencyProvider, format_rates, parse_rates
+from app.services.providers.currency import CurrencyProvider, format_rates, parse_bank_page
 from app.services.providers.weather import format_weather, parse_forecast
 from app.services.scheduler import due_stamp
 from app.utils import parse_hhmm
-from tests.conftest import FIXTURES, FakeHttp
+from tests.conftest import BANK_RATES, FIXTURES, FakeHttp, bank_page
 
 
 @pytest.mark.parametrize(
@@ -42,16 +42,31 @@ def test_weather_parse_and_format() -> None:
         parse_forecast({"current": {}})
 
 
-def test_rates_parse_and_format() -> None:
-    rates = parse_rates(FIXTURES["nbu.uz"])
-    text = format_rates(rates, ["USD", "EUR", "XXX"])
-    assert "12 800.00" in text  # buy
-    assert "12 900.55" in text  # sell
-    assert "Sotib olish" in text
-    assert "Sotish" in text
-    assert "XXX" not in text
-    with pytest.raises(DataSourceError):
-        parse_rates([])
+def test_parse_bank_page_reads_rows_and_ignores_the_sidebar() -> None:
+    quotes = parse_bank_page(bank_page(BANK_RATES["xalq-bank"]))
+    assert set(quotes) == {"USD", "RUB", "KZT"}  # the sidebar "Asakabank 12 000" is not a row
+    assert (quotes["USD"].buy, quotes["USD"].sell) == (11970.0, 12040.0)
+    assert (quotes["KZT"].buy, quotes["KZT"].sell) == (25.5, 26.9)
+
+
+def test_parse_bank_page_skips_rows_without_numbers() -> None:
+    html = bank_page({"USD": ("-", "12 040"), "RUB": ("152", "158")})
+    assert set(parse_bank_page(html)) == {"RUB"}
+    assert parse_bank_page("<html>nothing here</html>") == {}
+
+
+def test_format_rates_lists_banks_per_currency_with_update_time() -> None:
+    banks = {slug: parse_bank_page(bank_page(r)) for slug, r in BANK_RATES.items()}
+    updated = datetime(2026, 12, 3, 8, 56)
+    text = format_rates(
+        banks, ["xalq-bank", "nbu", "unknown-bank"], ["USD", "KZT", "EUR"], "Beshariq", updated
+    )
+    assert "Beshariq banklari" in text and "Sotib olish / Sotish" in text
+    assert text.index("Xalq banki") < text.index("Milliy bank")  # configured order is kept
+    assert "• Xalq banki: <b>11 970</b> / <b>12 040</b>" in text
+    assert "<b>25.50</b> / <b>26.90</b>" in text
+    assert "Yevro" not in text and "Unknown" not in text  # nothing to show -> omitted
+    assert text.endswith("Yangilangan: 03.12.2026 08:56")
 
 
 def test_crypto_parse_and_format() -> None:
@@ -157,58 +172,84 @@ class _Clock:
         return self.now
 
 
+async def _chat(db: Database):  # type: ignore[no-untyped-def]
+    chats = ChatRepository(db, ChatDefaults("Toshkent", 41.3, 69.2, "Asia/Tashkent"))
+    return await chats.get_or_create(-1, "G")
+
+
 def _rates_provider(db: Database, http: FakeHttp, clock: _Clock) -> CurrencyProvider:
     return CurrencyProvider(
-        http, ["USD", "EUR"], SnapshotRepository(db), "Asia/Tashkent", "08:00", now=clock
+        http,
+        ["USD", "RUB", "KZT"],
+        ["nbu", "xalq-bank"],
+        "Beshariq",
+        SnapshotRepository(db),
+        "Asia/Tashkent",
+        "08:00",
+        now=clock,
+        pause_between_banks=0,
     )
 
 
-async def test_rates_fetched_once_per_day_and_show_update_time(db: Database) -> None:
+async def test_rates_loaded_once_per_day_and_show_update_time(db: Database) -> None:
     http = FakeHttp()
     clock = _Clock(datetime(2026, 12, 2, 3, 30, tzinfo=UTC))  # 08:30 Tashkent
-    chats = ChatRepository(db, ChatDefaults("Toshkent", 41.3, 69.2, "Asia/Tashkent"))
-    chat = await chats.get_or_create(-1, "G")
+    chat = await _chat(db)
     provider = _rates_provider(db, http, clock)
 
     first = await provider.render(chat)
-    assert "12 800.00" in first and "Yangilangan: 02.12.2026 08:30" in first
+    assert "<b>11 970</b> / <b>12 040</b>" in first
+    assert first.endswith("Yangilangan: 02.12.2026 08:30")
+    assert len(http.calls) == 2  # one page per bank
 
-    clock.now += timedelta(hours=6)  # still the same day's slot: no new request
+    clock.now += timedelta(hours=6)  # same day's slot: no new requests
     assert await provider.render(chat) == first
-    assert len(http.calls) == 1
+    assert len(http.calls) == 2
 
-    # A restarted bot reads the saved snapshot instead of calling NBU again.
+    # A restarted bot reads the saved snapshot instead of loading the pages again.
     restarted = _rates_provider(db, http, clock)
     assert await restarted.render(chat) == first
-    assert len(http.calls) == 1
+    assert len(http.calls) == 2
 
     clock.now = datetime(2026, 12, 3, 3, 1, tzinfo=UTC)  # next day, after 08:00
     await provider.render(chat)
-    assert len(http.calls) == 2
+    assert len(http.calls) == 4
 
 
-async def test_rates_serve_old_snapshot_when_nbu_is_down(db: Database) -> None:
+async def test_rates_serve_old_snapshot_when_bank_uz_is_down(db: Database) -> None:
     http = FakeHttp()
     clock = _Clock(datetime(2026, 12, 2, 4, 0, tzinfo=UTC))
-    chats = ChatRepository(db, ChatDefaults("Toshkent", 41.3, 69.2, "Asia/Tashkent"))
-    chat = await chats.get_or_create(-1, "G")
+    chat = await _chat(db)
     provider = _rates_provider(db, http, clock)
     await provider.render(chat)
 
     http.fail = True
     clock.now = datetime(2026, 12, 3, 4, 0, tzinfo=UTC)
     text = await provider.render(chat)  # stale but better than an error
-    assert "12 800.00" in text and "Yangilangan: 02.12.2026 09:00" in text
+    assert "<b>11 970</b>" in text and text.endswith("Yangilangan: 02.12.2026 09:00")
     calls = len(http.calls)
-    await provider.render(chat)  # failure back-off: NBU is not hammered
+    await provider.render(chat)  # failure back-off: bank.uz is not hammered
     assert len(http.calls) == calls
 
 
-async def test_rates_without_any_snapshot_raise_when_nbu_is_down(db: Database) -> None:
+async def test_rates_without_any_snapshot_raise_when_bank_uz_is_down(db: Database) -> None:
     http = FakeHttp()
     http.fail = True
-    chats = ChatRepository(db, ChatDefaults("Toshkent", 41.3, 69.2, "Asia/Tashkent"))
-    chat = await chats.get_or_create(-1, "G")
+    chat = await _chat(db)
     provider = _rates_provider(db, http, _Clock(datetime(2026, 12, 2, 4, 0, tzinfo=UTC)))
     with pytest.raises(DataSourceError):
         await provider.render(chat)
+
+
+async def test_one_failing_bank_keeps_its_previous_rates(db: Database) -> None:
+    http = FakeHttp()
+    clock = _Clock(datetime(2026, 12, 2, 4, 0, tzinfo=UTC))
+    chat = await _chat(db)
+    provider = _rates_provider(db, http, clock)
+    await provider.render(chat)
+
+    http.fail_banks = {"nbu"}
+    clock.now = datetime(2026, 12, 3, 4, 0, tzinfo=UTC)
+    text = await provider.render(chat)
+    assert "Milliy bank" in text and "Xalq banki" in text  # nbu kept from yesterday
+    assert text.endswith("Yangilangan: 03.12.2026 09:00")

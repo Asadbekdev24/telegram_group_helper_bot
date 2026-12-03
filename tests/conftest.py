@@ -67,31 +67,49 @@ FIXTURES: dict[str, Any] = {
             }
         ]
     },
-    "nbu.uz": [
-        {
-            "code": "USD",
-            "title": "AQSH dollari",
-            "nbu_buy_price": "12800.00",
-            "nbu_sell_price": "12900.55",
-        },
-        {
-            "code": "EUR",
-            "title": "EVRO",
-            "nbu_buy_price": "13850.10",
-            "nbu_sell_price": "13950.00",
-        },
-        {
-            "code": "RUB",
-            "title": "Rossiya rubli",
-            "nbu_buy_price": "158.20",
-            "nbu_sell_price": "163.50",
-        },
-    ],
     "api.coingecko.com": {
         "bitcoin": {"usd": 97123.45, "usd_24h_change": 1.234},
         "ethereum": {"usd": 3456.7, "usd_24h_change": -0.5},
     },
 }
+
+_CURRENCY_TITLES = {
+    "USD": "AQSH dollari",
+    "EUR": "Evro",
+    "RUB": "Rossiya rubli",
+    "KZT": "Qozog'iston tengesi",
+}
+# bank slug -> currency -> (sotib olish, sotish) exactly as bank.uz prints them.
+BANK_RATES: dict[str, dict[str, tuple[str, str]]] = {
+    "nbu": {"USD": ("11 900", "12 000"), "RUB": ("150", "160"), "KZT": ("24", "26")},
+    "xalq-bank": {"USD": ("11 970", "12 040"), "RUB": ("152", "158"), "KZT": ("25.50", "26.90")},
+    "agrobank": {"USD": ("11 970", "12 050"), "RUB": ("151", "159"), "KZT": ("25", "27")},
+    "asaka-bank": {"USD": ("12 000", "12 030"), "RUB": ("153", "157"), "KZT": ("25", "26.5")},
+    "ipoteka-bank": {"USD": ("11 980", "12 045"), "RUB": ("150", "158"), "KZT": ("24.8", "26.7")},
+    "mikrokreditbank": {"USD": ("11 950", "12 060"), "RUB": ("149", "160"), "KZT": ("24.5", "27")},
+}
+
+
+def bank_page(rows: dict[str, tuple[str, str]]) -> str:
+    """A bank.uz bank page: a sidebar of unrelated 'best rate' items, then one row per currency."""
+    html = [
+        '<div class="bc-inner-block-left-texts"><div class="bc-inner-block-left-text">'
+        '<a href="/uz/currency/bank/asaka-bank"><span class="medium-text"> Asakabank </span>'
+        '</a></div><span class="medium-text green-date"> 12 000 so\'m </span></div>'
+    ]
+    for code, (buy, sell) in rows.items():
+        html.append(
+            '<div class="bc-inner-block-left-text"><a href="/uz/currency/x"> '
+            f'<span class="medium-text"> {_CURRENCY_TITLES[code]} </span></a></div> '
+            f'<div class="col-2"><span class="medium-text"> Sotib olish</span>'
+            f'<span class="medium-text"> {buy} </span></div> '
+            f'<div class="col-2"><span class="medium-text"> Sotish</span>'
+            f'<span class="medium-text">{sell}</span> </div> '
+            '<div class="col-3"><span class="medium-text"> Yangilanish vaqti</span>'
+            '<span class="green-date"> 03.12.2026 08:56 </span></div> </div>'
+        )
+    return "\n".join(html)
+
 
 TAXI_URL = "https://t.me/test_taxi_bot"
 BOT_ID = 1000
@@ -105,6 +123,7 @@ class FakeHttp(HttpClient):
         super().__init__(timeout=1)
         self.calls: list[str] = []
         self.fail = False
+        self.fail_banks: set[str] = set()
 
     async def get_json(
         self,
@@ -120,6 +139,21 @@ class FakeHttp(HttpClient):
             raise DataSourceError("offline")
         host = url.split("/")[2]
         return FIXTURES[host]
+
+    async def get_text(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        total_timeout: float | None = None,
+    ) -> str:
+        from app.services.http import DataSourceError
+
+        self.calls.append(url)
+        slug = url.rsplit("/", 1)[1]
+        if self.fail or slug in self.fail_banks:
+            raise DataSourceError("offline")
+        return bank_page(BANK_RATES[slug])
 
 
 class FakeSession(BaseSession):
@@ -251,9 +285,10 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "db_path": tmp_path / "test.db",
         "taxi_bot_url": TAXI_URL,
         "welcome_batch_delay": 0.05,
+        "rates_request_pause": 0,
         "info_command_cooldown": 60,
         "crypto_ids": ["bitcoin", "ethereum"],
-        "currencies": ["USD", "EUR", "RUB"],
+        "currencies": ["USD", "RUB", "KZT"],
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]

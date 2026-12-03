@@ -34,12 +34,13 @@ class HttpClient:
             )
         return self._session
 
-    async def get_json(
+    async def _request(
         self,
         url: str,
-        params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-        total_timeout: float | None = None,
+        params: dict[str, Any] | None,
+        headers: dict[str, str] | None,
+        total_timeout: float | None,
+        read: Callable[[aiohttp.ClientResponse], Awaitable[Any]],
     ) -> Any:
         extra: dict[str, Any] = {}
         if total_timeout is not None:
@@ -49,10 +50,30 @@ class HttpClient:
                 url, params=params, headers=headers, **extra
             ) as resp:
                 resp.raise_for_status()
-                return await resp.json(content_type=None)
+                return await read(resp)
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             logger.warning("HTTP GET %s failed: %r", url, exc)
             raise DataSourceError(str(exc)) from exc
+
+    async def get_json(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        total_timeout: float | None = None,
+    ) -> Any:
+        return await self._request(
+            url, params, headers, total_timeout, lambda r: r.json(content_type=None)
+        )
+
+    async def get_text(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        total_timeout: float | None = None,
+    ) -> str:
+        return await self._request(url, params, headers, total_timeout, lambda r: r.text())
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:

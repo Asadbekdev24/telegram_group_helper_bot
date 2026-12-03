@@ -47,7 +47,7 @@ ADD_TO_GROUP_BUTTON = "➕ Guruhga qo'shish"
 HELP = (
     "<b>Hamma uchun:</b>\n"
     "/weather — ob-havo\n"
-    "/rates — valyuta kurslari (Markaziy bank)\n"
+    "/rates — banklardagi valyuta kurslari\n"
     "/crypto — kripto narxlari\n\n"
     "<b>Adminlar uchun:</b>\n"
     "/settings — funksiyalarni yoqish/o'chirish\n"
