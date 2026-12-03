@@ -57,7 +57,9 @@ class Place:
 class RainWindow:
     start_hour: int  # local hour the window starts at
     end_hour: int  # local hour the window ends at
-    chance: int  # highest rain probability inside the window, %
+    min_chance: int  # lowest rain probability inside the window, %
+    max_chance: int  # highest rain probability inside the window, %
+    amount: float | None  # mm expected inside the window, None if the data is missing
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,26 +118,33 @@ def _rain_windows(data: dict[str, Any]) -> tuple[RainWindow, ...]:
     hourly = data.get("hourly") or {}
     stamps = hourly.get("time") or []
     chances = hourly.get("precipitation_probability") or []
+    amounts = hourly.get("precipitation") or []
     now_hour = _hour_of(data["current"].get("time"))
     now_minutes = None
     if now_hour is not None:
         now_minutes = now_hour * 60 + int(str(data["current"]["time"])[14:16] or 0)
 
     windows: list[RainWindow] = []
-    run: list[tuple[int, int]] = []
+    run: list[tuple[int, int, float | None]] = []  # (hour, chance %, mm)
 
     def close_run() -> None:
         if run:
             start, end = max(run[0][0] - 1, 0), run[-1][0]
             ahead = now_minutes is None or now_minutes < end * 60
             if end > start and ahead:
-                windows.append(RainWindow(start, end, max(chance for _, chance in run)))
+                chance_values = [chance for _, chance, _ in run]
+                mm = [amount for _, _, amount in run]
+                total = None if any(a is None for a in mm) else sum(a for a in mm if a is not None)
+                windows.append(
+                    RainWindow(start, end, min(chance_values), max(chance_values), total)
+                )
             run.clear()
 
-    for stamp, chance in zip(stamps, chances, strict=False):
+    for index, (stamp, chance) in enumerate(zip(stamps, chances, strict=False)):
         hour = _hour_of(stamp)
         if hour is not None and chance is not None and chance > _HIGH_CHANCE:
-            run.append((hour, int(chance)))
+            amount = amounts[index] if index < len(amounts) else None
+            run.append((hour, int(chance), None if amount is None else float(amount)))
         else:
             close_run()
     close_run()
@@ -185,6 +194,17 @@ def _wind_line(w: Weather) -> str:
     return text
 
 
+def _window_line(win: RainWindow) -> str:
+    if win.min_chance == win.max_chance:
+        chance = f"{win.max_chance}%"
+    else:
+        chance = f"{win.min_chance}–{win.max_chance}%"
+    text = f"• {win.start_hour:02d}:00–{win.end_hour:02d}:00 — ehtimoli {chance}"
+    if win.amount is not None:
+        text += f", taxminan {win.amount:.1f} mm"
+    return text
+
+
 def _rain_lines(w: Weather) -> list[str]:
     raining = w.rain_now > 0 or w.code in _RAIN_CODES
     now = "yo'q"
@@ -197,10 +217,7 @@ def _rain_lines(w: Weather) -> list[str]:
     if w.rain_windows:
         kind = "Yog'in" if w.snow_today > 0 else "Yomg'ir"
         lines.append(f"⏰ {kind} ehtimoli yuqori soatlar:")
-        lines += [
-            f"• {win.start_hour:02d}:00–{win.end_hour:02d}:00 — {win.chance}% gacha"
-            for win in w.rain_windows
-        ]
+        lines += [_window_line(win) for win in w.rain_windows]
     return lines
 
 
@@ -251,7 +268,7 @@ class WeatherProvider:
                     "rain,showers,snowfall",
                     "daily": "temperature_2m_max,temperature_2m_min,"
                     "precipitation_probability_max,rain_sum,showers_sum,snowfall_sum",
-                    "hourly": "precipitation_probability",
+                    "hourly": "precipitation_probability,precipitation",
                     "wind_speed_unit": "ms",
                     "timezone": "auto",
                     "forecast_days": 1,

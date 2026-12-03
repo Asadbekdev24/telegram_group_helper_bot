@@ -51,31 +51,47 @@ def _weather_text(
     current: dict | None = None,
     daily: dict | None = None,
     chances: dict[int, int] | None = None,
+    amounts: dict[int, float] | None = None,
 ) -> str:
-    """`chances` maps hour -> rain probability; the other hours are 0."""
+    """`chances` maps hour -> rain probability, `amounts` hour -> mm; other hours are 0."""
     data = copy.deepcopy(FIXTURES["api.open-meteo.com"])
     data["current"].update(current or {})
     data["daily"].update(daily or {})
     if chances is not None:
         data["hourly"]["precipitation_probability"] = [chances.get(h, 0) for h in range(24)]
+    if amounts is not None:
+        data["hourly"]["precipitation"] = [amounts.get(h, 0.0) for h in range(24)]
     return format_weather("Beshariq", parse_forecast(data))
 
 
 RAINY = {15: 60, 16: 80, 17: 90, 18: 85, 19: 70}  # stamps 15:00..19:00 = 14:00-19:00
 
 
-def test_rainy_hours_are_listed_as_a_range_with_peak_chance() -> None:
-    text = _weather_text(chances=RAINY)
+def test_rainy_hours_are_listed_as_a_range_with_chance_span_and_amount() -> None:
+    text = _weather_text(chances=RAINY, amounts={15: 0.4, 16: 1.0, 17: 1.2, 18: 0.9, 19: 0.5})
     assert "⏰ Yomg'ir ehtimoli yuqori soatlar:" in text
-    assert "• 14:00–19:00 — 90% gacha" in text
+    assert "• 14:00–19:00 — ehtimoli 60–90%, taxminan 4.0 mm" in text
+
+
+def test_steady_probability_is_not_shown_as_a_span() -> None:
+    text = _weather_text(chances={15: 99, 16: 99})
+    assert "• 14:00–16:00 — ehtimoli 99%, taxminan 0.0 mm" in text
+
+
+def test_window_amount_is_omitted_when_hourly_amounts_are_missing() -> None:
+    data = copy.deepcopy(FIXTURES["api.open-meteo.com"])
+    data["hourly"]["precipitation_probability"] = [80 if h in (15, 16) else 0 for h in range(24)]
+    del data["hourly"]["precipitation"]
+    text = format_weather("Beshariq", parse_forecast(data))
+    assert "• 14:00–16:00 — ehtimoli 80%" in text and "taxminan" not in text
 
 
 def test_separate_rainy_spells_are_listed_separately() -> None:
     text = _weather_text(chances={3: 55, 4: 60, 15: 75, 16: 95})
-    assert "• 02:00–04:00 — 60% gacha" not in text  # already over at 10:15
-    assert "• 14:00–16:00 — 95% gacha" in text
+    assert "02:00–04:00" not in text  # already over at 10:15
+    assert "• 14:00–16:00 — ehtimoli 75–95%" in text
     early = _weather_text({"time": "2026-12-03T01:10"}, chances={3: 55, 4: 60, 15: 75, 16: 95})
-    assert "• 02:00–04:00 — 60% gacha" in early and "• 14:00–16:00 — 95% gacha" in early
+    assert "• 02:00–04:00 — ehtimoli 55–60%" in early and "• 14:00–16:00" in early
 
 
 def test_probability_of_exactly_fifty_percent_is_not_high() -> None:
