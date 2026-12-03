@@ -80,7 +80,7 @@ def test_rain_now_is_reported_with_its_strength(code: int, label: str) -> None:
         {"rain_sum": [4.26], "precipitation_probability_max": [90]},
     )
     assert f"Yomg'ir hozir: yog'moqda, {label} (0.8 mm)" in text
-    assert "Yomg'ir bugun: 4.3 mm kutilmoqda (ehtimoli 90%)" in text
+    assert "Yomg'ir bugun: jami 4.3 mm (ehtimoli 90%)" in text
 
 
 def test_measurable_rain_without_a_rain_code_counts_as_light() -> None:
@@ -158,11 +158,12 @@ def test_window_amount_and_strength_are_omitted_when_hourly_amounts_are_missing(
 
 def test_separate_rainy_spells_are_listed_separately() -> None:
     chances = {3: 71, 4: 75, 15: 85, 16: 95}
-    text = _weather_text(chances=chances)
-    assert "02:00–04:00" not in text  # already over at 10:15
-    assert "• 14:00–16:00 — ehtimoli 85–95%" in text
+    text = _weather_text(chances=chances)  # 10:15: the early spell is already over
+    assert "• 02:00–04:00 — ehtimoli 71–75%, taxminan 0.0 mm (o'tib ketgan)" in text
+    assert "• 14:00–16:00 — ehtimoli 85–95%, taxminan 0.0 mm\n" in text + "\n"
+    assert "Qolgan vaqtda" not in text  # a spell is still ahead
     early = _weather_text({"time": "2026-12-03T01:10"}, chances=chances)
-    assert "• 02:00–04:00 — ehtimoli 71–75%" in early and "• 14:00–16:00" in early
+    assert "o'tib ketgan" not in early
 
 
 def test_probability_of_exactly_seventy_percent_is_not_high() -> None:
@@ -170,9 +171,23 @@ def test_probability_of_exactly_seventy_percent_is_not_high() -> None:
     assert "ehtimoli yuqori" in _weather_text(chances={15: 71, 16: 71})
 
 
-def test_rainy_spell_in_progress_is_still_shown_but_a_finished_one_is_not() -> None:
-    assert "14:00–19:00" in _weather_text({"time": "2026-12-03T16:30"}, chances=RAINY)
-    assert "ehtimoli yuqori" not in _weather_text({"time": "2026-12-03T19:20"}, chances=RAINY)
+def test_rainy_spell_in_progress_is_shown_as_ongoing() -> None:
+    text = _weather_text({"time": "2026-12-03T16:30"}, chances=RAINY)
+    assert "• 14:00–19:00" in text and "o'tib ketgan" not in text
+
+
+def test_finished_spell_is_still_listed_and_the_rest_of_the_day_is_called_dry() -> None:
+    text = _weather_text({"time": "2026-12-03T19:20"}, chances=RAINY)
+    assert "• 14:00–19:00 — ehtimoli 75–95%, taxminan 0.0 mm (o'tib ketgan)" in text
+    assert "✅ Qolgan vaqtda yomg'ir ehtimoli past" in text
+
+
+def test_high_daily_chance_without_hourly_data_says_the_hours_are_unknown() -> None:
+    data = copy.deepcopy(FIXTURES["api.open-meteo.com"])
+    data["daily"]["precipitation_probability_max"] = [100]
+    del data["hourly"]
+    text = format_weather("Beshariq", parse_forecast(data))
+    assert "⏰ Qaysi soatlarda yog'ishi haqida ma'lumot olinmadi" in text
 
 
 def test_hours_that_already_passed_are_left_out_of_the_strength_breakdown() -> None:
