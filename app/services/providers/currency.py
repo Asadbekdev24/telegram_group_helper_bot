@@ -26,6 +26,7 @@ from app.utils import parse_hhmm
 logger = logging.getLogger(__name__)
 
 BANK_PAGE_URL = "https://bank.uz/uz/currency/bank/{slug}"
+SOURCE_LINE = '📎 Manba: <a href="https://bank.uz/uz/currency">bank.uz</a>'
 _HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -167,8 +168,10 @@ def format_rates(
             f"📥 <b>Banklardan {noun} sotib olish bo'yicha eng yaxshi kurslar:</b>",
             *(f"• {_h(n)}: <b>{_money(q.sell, decimals)}</b> so'm" for n, q in from_bank),
         ]
+    lines.append("")
     if updated is not None:
-        lines += ["", f"🕗 Yangilangan: {updated:%d.%m.%Y %H:%M}"]
+        lines.append(f"🕗 Yangilangan: {updated:%d.%m.%Y %H:%M}")
+    lines.append(SOURCE_LINE)
     return "\n".join(lines)
 
 

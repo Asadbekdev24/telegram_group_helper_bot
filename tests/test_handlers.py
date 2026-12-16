@@ -95,6 +95,7 @@ async def test_info_commands_with_cooldown(harness: Harness) -> None:
     assert "Banklarga dollarni sotish bo'yicha eng yaxshi kurslar:" in texts[1]
     assert "Xalq banki" in texts[1] and "Yangilangan:" in texts[1]
     assert "26.90" in texts[1]  # KZT keeps its decimals
+    assert 'Manba: <a href="https://bank.uz/uz/currency">bank.uz</a>' in texts[1]
     assert "BTC" in texts[2] and "97 123.45" in texts[2]
     assert all(TAXI_URL in t for t in texts)
 

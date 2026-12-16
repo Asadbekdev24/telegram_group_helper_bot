@@ -22,7 +22,12 @@ from app.db.repositories import (
 from app.services.http import DataSourceError, TTLCache
 from app.services.promo import PromoFooterMiddleware, build_footer
 from app.services.providers.crypto import format_quotes, parse_quotes
-from app.services.providers.currency import CurrencyProvider, format_rates, parse_bank_page
+from app.services.providers.currency import (
+    SOURCE_LINE,
+    CurrencyProvider,
+    format_rates,
+    parse_bank_page,
+)
 from app.services.providers.weather import format_weather, parse_forecast
 from app.services.scheduler import due_stamp
 from app.utils import parse_hhmm
@@ -260,7 +265,7 @@ def test_format_rates_ranks_banks_best_first_in_two_lists_per_currency() -> None
     ]  # fmt: skip
     assert from_bank[0] == "• Milliy bank: <b>12 000</b> so'm"
     assert from_bank[-1] == "• Mikrokreditbank: <b>12 060</b> so'm"
-    assert text.endswith("Yangilangan: 03.12.2026 08:56")
+    assert text.endswith(f"Yangilangan: 03.12.2026 08:56\n{SOURCE_LINE}")
 
 
 def test_every_rate_is_followed_by_som() -> None:
@@ -281,6 +286,11 @@ def test_format_rates_uses_common_decimals_per_currency_and_skips_unknown_things
     assert "Yevro" not in text and "Unknown" not in text
     assert text.index("Qozog'iston tengesi") < text.index("AQSH dollari")  # configured order
     assert "Yangilangan" not in text  # no timestamp when none is given
+    assert text.endswith(SOURCE_LINE)  # the source is always named
+
+
+def test_source_is_a_link_to_bank_uz_named_by_the_site() -> None:
+    assert SOURCE_LINE == '📎 Manba: <a href="https://bank.uz/uz/currency">bank.uz</a>'
 
 
 def test_crypto_parse_and_format() -> None:
@@ -413,7 +423,7 @@ async def test_rates_loaded_once_per_day_and_show_update_time(db: Database) -> N
 
     first = await provider.render(chat)
     assert "Xalq banki" in first and "11 970" in first
-    assert first.endswith("Yangilangan: 02.12.2026 08:30")
+    assert first.endswith(f"Yangilangan: 02.12.2026 08:30\n{SOURCE_LINE}")
     assert len(http.calls) == 2  # one page per bank
 
     clock.now += timedelta(hours=6)  # same day's slot: no new requests
@@ -440,7 +450,7 @@ async def test_rates_serve_old_snapshot_when_bank_uz_is_down(db: Database) -> No
     http.fail = True
     clock.now = datetime(2026, 12, 3, 4, 0, tzinfo=UTC)
     text = await provider.render(chat)  # stale but better than an error
-    assert "11 970" in text and text.endswith("Yangilangan: 02.12.2026 09:00")
+    assert "11 970" in text and text.endswith(f"Yangilangan: 02.12.2026 09:00\n{SOURCE_LINE}")
     calls = len(http.calls)
     await provider.render(chat)  # failure back-off: bank.uz is not hammered
     assert len(http.calls) == calls
@@ -466,4 +476,4 @@ async def test_one_failing_bank_keeps_its_previous_rates(db: Database) -> None:
     clock.now = datetime(2026, 12, 3, 4, 0, tzinfo=UTC)
     text = await provider.render(chat)
     assert "Milliy bank" in text and "Xalq banki" in text  # nbu kept from yesterday
-    assert text.endswith("Yangilangan: 03.12.2026 09:00")
+    assert text.endswith(f"Yangilangan: 03.12.2026 09:00\n{SOURCE_LINE}")
