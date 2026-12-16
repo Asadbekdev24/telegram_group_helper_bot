@@ -91,7 +91,7 @@ async def test_info_commands_with_cooldown(harness: Harness) -> None:
     texts = [m.text for m in harness.session.sent()]
     assert len(texts) == 3
     assert "Toshkent" in texts[0] and "+7°C" in texts[0]
-    assert "Beshariq banklarida valyuta kurslari" in texts[1]
+    assert "Valyuta kurslari — Beshariq banklari" in texts[1]
     assert "Banklarga dollarni sotish bo'yicha eng yaxshi kurslar:" in texts[1]
     assert "Xalq banki" in texts[1] and "Yangilangan:" in texts[1]
     assert "26.90" in texts[1]  # KZT keeps its decimals

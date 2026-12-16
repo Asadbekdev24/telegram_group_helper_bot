@@ -228,45 +228,57 @@ def _banks() -> dict:
     return {slug: parse_bank_page(bank_page(r)) for slug, r in BANK_RATES.items()}
 
 
-def _pre_blocks(text: str) -> list[list[str]]:
-    return [block.split("\n") for block in re.findall(r"<pre>(.*?)</pre>", text, re.S)]
+def _section(text: str, title: str) -> list[str]:
+    """The '• ...' rows listed under the heading that contains `title`."""
+    lines = text.split("\n")
+    start = next(i for i, line in enumerate(lines) if title in line)
+    rows = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("• "):
+            break
+        rows.append(line)
+    return rows
 
 
 def test_format_rates_ranks_banks_best_first_in_two_lists_per_currency() -> None:
     order = list(BANK_RATES)  # nbu, xalq-bank, agrobank, asaka-bank, ipoteka-bank, mikrokreditbank
     text = format_rates(_banks(), order, ["USD"], "Beshariq", datetime(2026, 12, 3, 8, 56))
-    assert text.startswith("💱 <b>Beshariq banklarida valyuta kurslari</b>")
-    assert "<b>Banklarga dollarni sotish bo'yicha eng yaxshi kurslar:</b>" in text
-    assert "<b>Banklardan dollarni sotib olish bo'yicha eng yaxshi kurslar:</b>" in text
-    to_bank, from_bank = _pre_blocks(text)
+    assert text.startswith("💱 <b>Valyuta kurslari — Beshariq banklari</b>")
+    to_bank = _section(text, "Banklarga dollarni sotish bo'yicha eng yaxshi kurslar:")
+    from_bank = _section(text, "Banklardan dollarni sotib olish bo'yicha eng yaxshi kurslar:")
     # Selling to a bank: the highest buy rate first; equal rates keep the configured order.
-    assert [row.split(".")[0] for row in to_bank] == [
-        "Asakabank", "Ipoteka bank", "Xalq banki", "Agrobank", "Mikrokreditbank", "Milliy bank",
+    assert [row.split(":")[0] for row in to_bank] == [
+        "• Asakabank", "• Ipoteka bank", "• Xalq banki",
+        "• Agrobank", "• Mikrokreditbank", "• Milliy bank",
     ]  # fmt: skip
-    assert to_bank[0].endswith("12 000") and to_bank[-1].endswith("11 900")
+    assert to_bank[0] == "• Asakabank: <b>12 000</b> so'm"
+    assert to_bank[-1] == "• Milliy bank: <b>11 900</b> so'm"
     # Buying from a bank: the lowest sell rate first.
-    assert [row.split(".")[0] for row in from_bank] == [
-        "Milliy bank", "Asakabank", "Xalq banki", "Ipoteka bank", "Agrobank", "Mikrokreditbank",
+    assert [row.split(":")[0] for row in from_bank] == [
+        "• Milliy bank", "• Asakabank", "• Xalq banki",
+        "• Ipoteka bank", "• Agrobank", "• Mikrokreditbank",
     ]  # fmt: skip
-    assert from_bank[0].endswith("12 000") and from_bank[-1].endswith("12 060")
+    assert from_bank[0] == "• Milliy bank: <b>12 000</b> so'm"
+    assert from_bank[-1] == "• Mikrokreditbank: <b>12 060</b> so'm"
     assert text.endswith("Yangilangan: 03.12.2026 08:56")
 
 
-def test_format_rates_aligns_the_dotted_leaders() -> None:
-    text = format_rates(_banks(), list(BANK_RATES), ["USD"], "Beshariq")
-    for block in _pre_blocks(text):
-        assert len({len(row) for row in block}) == 1  # every row has the same width
-        assert all("..." in row for row in block)
+def test_every_rate_is_followed_by_som() -> None:
+    text = format_rates(_banks(), list(BANK_RATES), ["USD", "RUB", "KZT"], "Beshariq")
+    rows = [line for line in text.split("\n") if line.startswith("• ")]
+    assert len(rows) == 6 * 2 * 3
+    assert all(re.search(r"<b>[\d ]+(\.\d\d)?</b> so'm$", row) for row in rows)
 
 
 def test_format_rates_uses_common_decimals_per_currency_and_skips_unknown_things() -> None:
     text = format_rates(
         _banks(), ["xalq-bank", "nbu", "unknown-bank"], ["KZT", "EUR", "USD"], "Beshariq"
     )
-    kzt_to_bank, kzt_from_bank = _pre_blocks(text)[:2]
-    assert kzt_to_bank[0].endswith("25.50") and kzt_to_bank[1].endswith("24.00")  # same decimals
-    assert kzt_from_bank[0].endswith("26.00") and kzt_from_bank[1].endswith("26.90")
-    assert "tengeni" in text and "Yevro" not in text and "Unknown" not in text
+    to_bank = _section(text, "Banklarga tengeni sotish")
+    from_bank = _section(text, "Banklardan tengeni sotib olish")
+    assert to_bank == ["• Xalq banki: <b>25.50</b> so'm", "• Milliy bank: <b>24.00</b> so'm"]
+    assert from_bank == ["• Milliy bank: <b>26.00</b> so'm", "• Xalq banki: <b>26.90</b> so'm"]
+    assert "Yevro" not in text and "Unknown" not in text
     assert text.index("Qozog'iston tengesi") < text.index("AQSH dollari")  # configured order
     assert "Yangilangan" not in text  # no timestamp when none is given
 

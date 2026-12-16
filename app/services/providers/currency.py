@@ -131,14 +131,6 @@ def _money(value: float, decimals: int) -> str:
     return f"{value:,.{decimals}f}".replace(",", " ")
 
 
-def _leader_rows(rows: list[tuple[str, str]]) -> str:
-    """'Name.......12 040' lines of one width, for a monospace <pre> block."""
-    width = max(len(name) + len(value) for name, value in rows) + 3
-    return "\n".join(
-        f"{name}{'.' * (width - len(name) - len(value))}{value}" for name, value in rows
-    )
-
-
 def format_rates(
     banks: BankRates,
     bank_order: list[str],
@@ -150,7 +142,7 @@ def format_rates(
 
     `updated` must already be in the timezone it should be displayed in.
     """
-    lines = [f"💱 <b>{_h(region)} banklarida valyuta kurslari</b>"]
+    lines = [f"💱 <b>Valyuta kurslari — {_h(region)} banklari</b>"]
     for code in codes:
         quotes = [
             (BANK_NAMES.get(slug, slug.replace("-", " ").title()), q)
@@ -169,15 +161,11 @@ def format_rates(
             "",
             f"{_FLAGS.get(code, '💵')} <b>{_h(CURRENCY_NAMES.get(code, code))}</b>",
             "",
-            f"<b>Banklarga {noun} sotish bo'yicha eng yaxshi kurslar:</b>",
-            "<pre>"
-            + _h(_leader_rows([(n, _money(q.buy, decimals)) for n, q in to_bank]))
-            + "</pre>",
+            f"📤 <b>Banklarga {noun} sotish bo'yicha eng yaxshi kurslar:</b>",
+            *(f"• {_h(n)}: <b>{_money(q.buy, decimals)}</b> so'm" for n, q in to_bank),
             "",
-            f"<b>Banklardan {noun} sotib olish bo'yicha eng yaxshi kurslar:</b>",
-            "<pre>"
-            + _h(_leader_rows([(n, _money(q.sell, decimals)) for n, q in from_bank]))
-            + "</pre>",
+            f"📥 <b>Banklardan {noun} sotib olish bo'yicha eng yaxshi kurslar:</b>",
+            *(f"• {_h(n)}: <b>{_money(q.sell, decimals)}</b> so'm" for n, q in from_bank),
         ]
     if updated is not None:
         lines += ["", f"🕗 Yangilangan: {updated:%d.%m.%Y %H:%M}"]
