@@ -59,9 +59,8 @@ async def add_post(
 ) -> None:
     args = split_args(message, maxsplit=2)
     if len(args) < 2:
-        await reply_and_clean(
-            message, texts.POST_USAGE.format(tz=escape(chat_settings.timezone)), janitor
-        )
+        usage = texts.post_usage(escape(chat_settings.timezone), PostKind.CRYPTO in content.kinds)
+        await reply_and_clean(message, usage, janitor)
         return
     time = parse_hhmm(args[0])
     if time is None:
@@ -69,7 +68,8 @@ async def add_post(
         return
     kind = texts.POST_KIND_ALIASES.get(args[1].lower())
     if kind is None or (kind is not PostKind.TEXT and kind not in content.kinds):
-        await reply_and_clean(message, texts.POST_BAD_KIND.format(value=escape(args[1])), janitor)
+        bad_kind = texts.post_bad_kind(escape(args[1]), PostKind.CRYPTO in content.kinds)
+        await reply_and_clean(message, bad_kind, janitor)
         return
     payload = command_args_html(message, skip=2) if kind is PostKind.TEXT else None
     if kind is PostKind.TEXT and not payload:

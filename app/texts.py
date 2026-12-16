@@ -33,22 +33,22 @@ DEFAULT_WELCOME = (
     "Iltimos, guruh qoidalariga rioya qiling: hurmat, reklama va spam yo'q."
 )
 
-START_PRIVATE = (
+_START_PRIVATE = (
     "👋 Salom! Men guruhlarni boshqaruvchi yordamchi botman.\n\n"
     "<b>Nimalar qila olaman:</b>\n"
     '• "Kirdi / chiqdi" xabarlarini avtomatik o\'chiraman\n'
     "• Yangi a'zolarga guruh haqida ma'lumot beraman\n"
-    "• Ob-havo, valyuta kurslari va kripto narxlarini yuboraman\n"
+    "• {INFO} yuboraman\n"
     "• Admin belgilagan vaqtda avtomatik xabarlar joylayman\n\n"
     "Meni guruhingizga qo'shing va <b>xabarlarni o'chirish</b> huquqi bilan admin qiling."
 )
 ADD_TO_GROUP_BUTTON = "➕ Guruhga qo'shish"
 
-HELP = (
+_HELP = (
     "<b>Hamma uchun:</b>\n"
     "/weather — ob-havo\n"
     "/rates — banklardagi valyuta kurslari\n"
-    "/crypto — kripto narxlari\n\n"
+    "{CRYPTO_LINE}\n"
     "<b>Adminlar uchun:</b>\n"
     "/settings — funksiyalarni yoqish/o'chirish\n"
     "/setwelcome <code>matn</code> — kutib olish matni (yoki xabarga javob tariqasida). "
@@ -59,7 +59,7 @@ HELP = (
     "(0 — o'chirilmaydi)\n"
     "/setcity <code>shahar</code> — ob-havo uchun shahar\n"
     "/settz <code>Asia/Tashkent</code> — vaqt mintaqasi\n"
-    "/addpost <code>08:00 weather|rates|crypto</code> — har kuni avtomatik xabar\n"
+    "/addpost <code>08:00 {POST_KINDS}</code> — har kuni avtomatik xabar\n"
     "/addpost <code>09:30 text Matn...</code> — har kuni matnli e'lon\n"
     "/posts — rejalashtirilgan xabarlar ro'yxati\n"
     "/delpost <code>ID</code> — rejalashtirilgan xabarni o'chirish"
@@ -109,16 +109,16 @@ TZ_USAGE = "Foydalanish: <code>/settz Asia/Tashkent</code>"
 TZ_INVALID = "⚠️ Noto'g'ri vaqt mintaqasi: {tz}. Masalan: Asia/Tashkent, Europe/Moscow."
 TZ_SET = "✅ Vaqt mintaqasi: <b>{tz}</b> (hozir {now})"
 
-POST_USAGE = (
+_POST_USAGE = (
     "Foydalanish:\n"
     "<code>/addpost 08:00 weather</code> — ob-havo\n"
     "<code>/addpost 09:00 rates</code> — valyuta kurslari\n"
-    "<code>/addpost 10:00 crypto</code> — kripto narxlari\n"
+    "{CRYPTO_USAGE}"
     "<code>/addpost 18:30 text Matn...</code> — matnli e'lon\n\n"
     "Vaqt guruh vaqt mintaqasida ({tz})."
 )
 POST_BAD_TIME = "⚠️ Vaqt noto'g'ri: «{value}». Format: SS:DD, masalan 08:00."
-POST_BAD_KIND = "⚠️ Noma'lum tur: «{value}». Mavjud: weather, rates, crypto, text."
+_POST_BAD_KIND = "⚠️ Noma'lum tur: «{value}». Mavjud: {KINDS}."
 POST_TEXT_REQUIRED = "⚠️ Matnli e'lon uchun matn yozing: <code>/addpost 18:30 text Matn...</code>"
 POST_LIMIT = "⚠️ Bir guruh uchun eng ko'pi {limit} ta rejalashtirilgan xabar."
 POST_ADDED = "✅ #{id}: har kuni {time} da — {title}."
@@ -131,3 +131,31 @@ POSTS_DISABLED_NOTE = "\n⏸ Hozir o'chirilgan — /settings orqali yoqing."
 POST_DELETED = "🗑 #{id} o'chirildi."
 POST_NOT_FOUND = "❓ #{id} topilmadi."
 DELPOST_USAGE = "Foydalanish: <code>/delpost 3</code>"
+
+
+# Crypto is optional (CRYPTO_ENABLED), so every text that mentions it is built on demand.
+def start_message(crypto: bool) -> str:
+    info = (
+        "Ob-havo, valyuta kurslari va kripto narxlarini"
+        if crypto
+        else "Ob-havo va valyuta kurslarini"
+    )
+    return _START_PRIVATE.replace("{INFO}", info)
+
+
+def help_text(crypto: bool) -> str:
+    return (
+        _HELP.replace("{CRYPTO_LINE}", "/crypto — kripto narxlari\n" if crypto else "")
+        .replace("{POST_KINDS}", "weather|rates|crypto" if crypto else "weather|rates")
+        .replace("\n\n\n", "\n\n")
+    )
+
+
+def post_usage(tz: str, crypto: bool) -> str:
+    line = "<code>/addpost 10:00 crypto</code> — kripto narxlari\n" if crypto else ""
+    return _POST_USAGE.replace("{CRYPTO_USAGE}", line).replace("{tz}", tz)
+
+
+def post_bad_kind(value: str, crypto: bool) -> str:
+    kinds = "weather, rates, crypto, text" if crypto else "weather, rates, text"
+    return _POST_BAD_KIND.replace("{KINDS}", kinds).replace("{value}", value)

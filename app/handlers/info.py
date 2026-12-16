@@ -1,4 +1,4 @@
-"""On-demand data commands available to all members: /weather, /rates, /crypto."""
+"""On-demand data commands available to all members: /weather, /rates and (if enabled) /crypto."""
 
 from __future__ import annotations
 
@@ -30,6 +30,8 @@ async def _reply(
     config: Settings,
     chat_settings: ChatSettings | None,
 ) -> None:
+    if kind not in content.kinds:  # source switched off (e.g. crypto): act as if it did not exist
+        return
     if chat_settings is not None:  # group chat
         if not chat_settings.info_commands:
             return

@@ -30,7 +30,9 @@ class ContentService:
     def title(self, kind: PostKind) -> str:
         if kind is PostKind.TEXT:
             return "Matnli e'lon"
-        return self._providers[kind].title
+        provider = self._providers.get(kind)
+        # A schedule saved while a source was enabled must still be listable after it is off.
+        return provider.title if provider else f"{kind.value} (o'chirilgan)"
 
     async def render(self, kind: PostKind, chat: ChatSettings, payload: str | None = None) -> str:
         """Render content. Raises `DataSourceError` if the upstream source is unavailable."""

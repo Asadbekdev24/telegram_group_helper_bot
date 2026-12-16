@@ -188,3 +188,74 @@ async def test_private_start_has_add_to_group_button(harness: Harness) -> None:
     url = msg.reply_markup.inline_keyboard[0][0].url
     assert "startgroup" in url
     assert TAXI_URL in msg.text
+
+
+async def test_help_mentions_crypto_when_enabled(harness: Harness) -> None:
+    await harness.command("/help", user=MEMBER)
+    text = harness.session.sent()[0].text
+    assert "/crypto" in text and "weather|rates|crypto" in text
+
+
+async def test_help_hides_crypto_when_disabled(harness_no_crypto: Harness) -> None:
+    await harness_no_crypto.command("/help", user=MEMBER)
+    text = harness_no_crypto.session.sent()[0].text
+    assert "crypto" not in text
+    assert "/rates" in text
+
+
+async def test_crypto_commands_do_nothing_when_disabled(harness_no_crypto: Harness) -> None:
+    await harness_no_crypto.command("/crypto", user=MEMBER)
+    await harness_no_crypto.command("/kripto", user=MEMBER)
+    assert harness_no_crypto.session.sent() == []
+    await harness_no_crypto.command("/rates", user=MEMBER)  # the other commands still work
+    assert len(harness_no_crypto.session.sent()) == 1
+    assert harness_no_crypto.http.calls and not any(
+        "coingecko" in c for c in harness_no_crypto.http.calls
+    )
+
+
+async def test_private_start_does_not_promise_crypto_when_disabled(
+    harness_no_crypto: Harness,
+) -> None:
+    from aiogram.types import Chat
+
+    await harness_no_crypto.command("/start", chat=Chat(id=ADMIN.id, type="private"))
+    text = harness_no_crypto.session.sent()[0].text
+    assert "kripto" not in text and "valyuta kurslarini" in text
+
+
+async def test_crypto_posts_cannot_be_scheduled_when_disabled(harness_no_crypto: Harness) -> None:
+    await harness_no_crypto.command("/addpost 10:00 crypto")
+    reply = harness_no_crypto.session.sent()[0].text
+    assert "Noma'lum tur" in reply and "weather, rates, text" in reply and "crypto, " not in reply
+    assert await harness_no_crypto.dp["schedules"].list_for_chat(GROUP.id) == []
+
+    harness_no_crypto.session.clear()
+    await harness_no_crypto.command("/addpost")
+    assert "crypto" not in harness_no_crypto.session.sent()[0].text
+
+
+async def test_an_old_crypto_schedule_is_listed_but_never_sent_when_disabled(
+    harness_no_crypto: Harness,
+) -> None:
+    from app.db.models import PostKind
+
+    h = harness_no_crypto
+    await h.command("/settz UTC")
+    await h.dp["schedules"].add(GROUP.id, "10:00", PostKind.CRYPTO, None)
+    h.session.clear()
+    await h.command("/posts")
+    assert "crypto (o'chirilgan)" in h.session.sent()[0].text
+
+    h.session.clear()
+    assert await h.scheduler.tick(datetime(2026, 11, 30, 10, 0, 30, tzinfo=UTC)) == 0
+    assert h.session.sent() == []
+
+
+def test_command_menu_hides_crypto_when_disabled() -> None:
+    from app.main import admin_commands, member_commands
+
+    assert "crypto" in [c.command for c in member_commands(True)]
+    assert "crypto" not in [c.command for c in member_commands(False)]
+    assert "crypto" not in [c.command for c in admin_commands(False)]
+    assert "settings" in [c.command for c in admin_commands(False)]

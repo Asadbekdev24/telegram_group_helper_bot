@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     )
     rates_region: str = "Beshariq"
     rates_request_pause: float = 0.5  # seconds between bank.uz page requests
+    # Crypto prices are switched off for now; set CRYPTO_ENABLED=true to bring /crypto back.
+    crypto_enabled: bool = False
     crypto_ids: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["bitcoin", "ethereum", "the-open-network", "tether"]
     )

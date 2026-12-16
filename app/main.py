@@ -31,7 +31,7 @@ from app.services.admins import AdminCache
 from app.services.cooldown import Cooldown
 from app.services.http import HttpClient
 from app.services.promo import PromoFooterMiddleware, build_footer
-from app.services.providers import ContentService
+from app.services.providers import ContentProvider, ContentService
 from app.services.providers.crypto import CryptoProvider
 from app.services.providers.currency import CurrencyProvider
 from app.services.providers.weather import WeatherProvider
@@ -44,20 +44,25 @@ logger = logging.getLogger(__name__)
 # Only subscribe to update types the bot actually handles: less traffic, less CPU.
 ALLOWED_UPDATES = ["message", "callback_query", "chat_member", "my_chat_member"]
 
-MEMBER_COMMANDS = [
-    BotCommand(command="weather", description="Ob-havo"),
-    BotCommand(command="rates", description="Valyuta kurslari"),
-    BotCommand(command="crypto", description="Kripto narxlari"),
-    BotCommand(command="help", description="Yordam"),
-]
-ADMIN_COMMANDS = [
-    *MEMBER_COMMANDS,
-    BotCommand(command="settings", description="Sozlamalar"),
-    BotCommand(command="setwelcome", description="Kutib olish matni"),
-    BotCommand(command="setcity", description="Ob-havo shahri"),
-    BotCommand(command="addpost", description="Rejalashtirilgan xabar qo'shish"),
-    BotCommand(command="posts", description="Rejalashtirilgan xabarlar"),
-]
+
+def member_commands(crypto: bool) -> list[BotCommand]:
+    return [
+        BotCommand(command="weather", description="Ob-havo"),
+        BotCommand(command="rates", description="Valyuta kurslari"),
+        *([BotCommand(command="crypto", description="Kripto narxlari")] if crypto else []),
+        BotCommand(command="help", description="Yordam"),
+    ]
+
+
+def admin_commands(crypto: bool) -> list[BotCommand]:
+    return [
+        *member_commands(crypto),
+        BotCommand(command="settings", description="Sozlamalar"),
+        BotCommand(command="setwelcome", description="Kutib olish matni"),
+        BotCommand(command="setcity", description="Ob-havo shahri"),
+        BotCommand(command="addpost", description="Rejalashtirilgan xabar qo'shish"),
+        BotCommand(command="posts", description="Rejalashtirilgan xabarlar"),
+    ]
 
 
 def build_content_service(
@@ -74,20 +79,21 @@ def build_content_service(
         config.rates_refresh_time,
         pause_between_banks=config.rates_request_pause,
     )
-    content = ContentService(
-        {
-            PostKind.WEATHER: weather,
-            PostKind.RATES: rates,
-            PostKind.CRYPTO: CryptoProvider(http, config.crypto_ids),
-        }
-    )
+    providers: dict[PostKind, ContentProvider] = {
+        PostKind.WEATHER: weather,
+        PostKind.RATES: rates,
+    }
+    if config.crypto_enabled:
+        providers[PostKind.CRYPTO] = CryptoProvider(http, config.crypto_ids)
+    content = ContentService(providers)
     return content, weather, rates
 
 
-async def _set_commands(bot: Bot) -> None:
-    await bot.set_my_commands(MEMBER_COMMANDS, scope=BotCommandScopeAllPrivateChats())
-    await bot.set_my_commands(MEMBER_COMMANDS, scope=BotCommandScopeAllGroupChats())
-    await bot.set_my_commands(ADMIN_COMMANDS, scope=BotCommandScopeAllChatAdministrators())
+async def _set_commands(bot: Bot, crypto: bool) -> None:
+    members = member_commands(crypto)
+    await bot.set_my_commands(members, scope=BotCommandScopeAllPrivateChats())
+    await bot.set_my_commands(members, scope=BotCommandScopeAllGroupChats())
+    await bot.set_my_commands(admin_commands(crypto), scope=BotCommandScopeAllChatAdministrators())
 
 
 async def _on_error(event: ErrorEvent) -> bool:
@@ -166,7 +172,7 @@ async def main() -> None:
     dp, scheduler = build_dispatcher(bot, config, db, http, runner)
 
     async def on_startup() -> None:
-        await _set_commands(bot)
+        await _set_commands(bot, PostKind.CRYPTO in dp["content"].kinds)
         scheduler.start()
         runner.spawn(dp["rates"].refresh_loop(), name="rates-refresh")
         me = await bot.me()

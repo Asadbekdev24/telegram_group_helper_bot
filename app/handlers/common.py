@@ -9,24 +9,29 @@ from aiogram.filters import IS_MEMBER, IS_NOT_MEMBER, ChatMemberUpdatedFilter, C
 from aiogram.types import ChatMemberUpdated, Message
 
 from app import texts
+from app.db.models import PostKind
 from app.db.repositories import ChatRepository
 from app.keyboards.settings import add_to_group_keyboard
 from app.services.cooldown import Cooldown
+from app.services.providers import ContentService
 
 logger = logging.getLogger(__name__)
 router = Router(name="common")
 
 
 @router.message(CommandStart(), F.chat.type == "private")
-async def start_private(message: Message, bot: Bot) -> None:
+async def start_private(message: Message, bot: Bot, content: ContentService) -> None:
     me = await bot.me()
-    await message.answer(texts.START_PRIVATE, reply_markup=add_to_group_keyboard(me.username or ""))
+    await message.answer(
+        texts.start_message(PostKind.CRYPTO in content.kinds),
+        reply_markup=add_to_group_keyboard(me.username or ""),
+    )
 
 
 @router.message(Command("help"))
-async def help_command(message: Message, info_cooldown: Cooldown) -> None:
+async def help_command(message: Message, info_cooldown: Cooldown, content: ContentService) -> None:
     if message.chat.type == "private" or info_cooldown.hit((message.chat.id, "help")):
-        await message.answer(texts.HELP)
+        await message.answer(texts.help_text(PostKind.CRYPTO in content.kinds))
 
 
 @router.my_chat_member(

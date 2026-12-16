@@ -311,9 +311,8 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]
 
 
-@pytest.fixture
-async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
-    config = make_settings(tmp_path)
+async def _build_harness(tmp_path: Path, **overrides: Any) -> AsyncIterator[Harness]:
+    config = make_settings(tmp_path, **overrides)
     session = FakeSession()
     bot = create_bot(config, session=session)
     db = Database(config.db_path)
@@ -329,3 +328,17 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
     for root in dp.sub_routers:
         for child in root.sub_routers:
             child._parent_router = None
+
+
+@pytest.fixture
+async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
+    """Everything switched on, crypto included, so the crypto code stays covered."""
+    async for h in _build_harness(tmp_path, crypto_enabled=True):
+        yield h
+
+
+@pytest.fixture
+async def harness_no_crypto(tmp_path: Path) -> AsyncIterator[Harness]:
+    """The production default: crypto switched off."""
+    async for h in _build_harness(tmp_path):
+        yield h

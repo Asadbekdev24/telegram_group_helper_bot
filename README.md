@@ -9,7 +9,7 @@ on **Python 3.11+** and **aiogram 3.34**.
 |---|---|---|
 | **Join/leave cleanup** | Deletes "X joined" / "X left" service messages. | ✅ |
 | **Welcome new members** | Greets new members with information about the group. Admins can customise the text. Joins that arrive in a burst get one combined message. The previous welcome is removed, and the welcome deletes itself after a configurable time. | ✅ |
-| **Info commands** | `/weather`, `/rates` (buy/sell rates of the local banks, from bank.uz), `/crypto` (CoinGecko). Weather and crypto are cached; bank rates are loaded once a day (08:00) and shown with their update time. Each command can be used once per minute per group. | ✅ |
+| **Info commands** | `/weather`, `/rates` (buy/sell rates of the local banks, from bank.uz), `/crypto` (CoinGecko, optional: off unless `CRYPTO_ENABLED=true`). Weather and crypto are cached; bank rates are loaded once a day (08:00) and shown with their update time. Each command can be used once per minute per group. | ✅ |
 | **Scheduled posts** | Admins schedule daily weather, rates or crypto posts, or a custom text announcement, at a time in the group's timezone. | ✅ |
 | **Taxi-bot promotion** | A short description of the taxi bot and its link are added to the bottom of **every** message the bot sends. | via `.env` |
 
@@ -20,7 +20,7 @@ The bot speaks Uzbek (Latin script). All user-facing text is kept in `app/texts.
 
 ## Commands
 
-**All members:** `/weather` (`/obhavo`), `/rates` (`/kurs`), `/crypto` (`/kripto`), `/help`
+**All members:** `/weather` (`/obhavo`), `/rates` (`/kurs`), `/crypto` (`/kripto`, only if `CRYPTO_ENABLED=true`), `/help`
 
 **Admins only.** When a non-admin uses these, the bot ignores them silently:
 
@@ -32,7 +32,7 @@ The bot speaks Uzbek (Latin script). All user-facing text is kept in `app/texts.
 | `/welcomettl <minutes>` | Delete the welcome after N minutes (`0` keeps it) |
 | `/setcity <name>` | City used for weather. Also sets the group's timezone |
 | `/settz <IANA tz>` | Timezone used for schedules, e.g. `Asia/Tashkent` |
-| `/addpost 08:00 weather\|rates\|crypto` | Daily data post |
+| `/addpost 08:00 weather\|rates\|crypto` | Daily data post (`crypto` only if `CRYPTO_ENABLED=true`) |
 | `/addpost 18:30 text <message>` | Daily text announcement |
 | `/posts`, `/delpost <id>` | List schedules (with delete buttons), or delete one |
 
