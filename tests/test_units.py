@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -223,18 +224,51 @@ def test_parse_bank_page_skips_rows_without_numbers() -> None:
     assert parse_bank_page("<html>nothing here</html>") == {}
 
 
-def test_format_rates_lists_banks_per_currency_with_update_time() -> None:
-    banks = {slug: parse_bank_page(bank_page(r)) for slug, r in BANK_RATES.items()}
-    updated = datetime(2026, 12, 3, 8, 56)
-    text = format_rates(
-        banks, ["xalq-bank", "nbu", "unknown-bank"], ["USD", "KZT", "EUR"], "Beshariq", updated
-    )
-    assert "Beshariq banklari" in text and "Sotib olish / Sotish" in text
-    assert text.index("Xalq banki") < text.index("Milliy bank")  # configured order is kept
-    assert "• Xalq banki: <b>11 970</b> / <b>12 040</b>" in text
-    assert "<b>25.50</b> / <b>26.90</b>" in text
-    assert "Yevro" not in text and "Unknown" not in text  # nothing to show -> omitted
+def _banks() -> dict:
+    return {slug: parse_bank_page(bank_page(r)) for slug, r in BANK_RATES.items()}
+
+
+def _pre_blocks(text: str) -> list[list[str]]:
+    return [block.split("\n") for block in re.findall(r"<pre>(.*?)</pre>", text, re.S)]
+
+
+def test_format_rates_ranks_banks_best_first_in_two_lists_per_currency() -> None:
+    order = list(BANK_RATES)  # nbu, xalq-bank, agrobank, asaka-bank, ipoteka-bank, mikrokreditbank
+    text = format_rates(_banks(), order, ["USD"], "Beshariq", datetime(2026, 12, 3, 8, 56))
+    assert text.startswith("💱 <b>Beshariq banklarida valyuta kurslari</b>")
+    assert "<b>Banklarga dollarni sotish bo'yicha eng yaxshi kurslar:</b>" in text
+    assert "<b>Banklardan dollarni sotib olish bo'yicha eng yaxshi kurslar:</b>" in text
+    to_bank, from_bank = _pre_blocks(text)
+    # Selling to a bank: the highest buy rate first; equal rates keep the configured order.
+    assert [row.split(".")[0] for row in to_bank] == [
+        "Asakabank", "Ipoteka bank", "Xalq banki", "Agrobank", "Mikrokreditbank", "Milliy bank",
+    ]  # fmt: skip
+    assert to_bank[0].endswith("12 000") and to_bank[-1].endswith("11 900")
+    # Buying from a bank: the lowest sell rate first.
+    assert [row.split(".")[0] for row in from_bank] == [
+        "Milliy bank", "Asakabank", "Xalq banki", "Ipoteka bank", "Agrobank", "Mikrokreditbank",
+    ]  # fmt: skip
+    assert from_bank[0].endswith("12 000") and from_bank[-1].endswith("12 060")
     assert text.endswith("Yangilangan: 03.12.2026 08:56")
+
+
+def test_format_rates_aligns_the_dotted_leaders() -> None:
+    text = format_rates(_banks(), list(BANK_RATES), ["USD"], "Beshariq")
+    for block in _pre_blocks(text):
+        assert len({len(row) for row in block}) == 1  # every row has the same width
+        assert all("..." in row for row in block)
+
+
+def test_format_rates_uses_common_decimals_per_currency_and_skips_unknown_things() -> None:
+    text = format_rates(
+        _banks(), ["xalq-bank", "nbu", "unknown-bank"], ["KZT", "EUR", "USD"], "Beshariq"
+    )
+    kzt_to_bank, kzt_from_bank = _pre_blocks(text)[:2]
+    assert kzt_to_bank[0].endswith("25.50") and kzt_to_bank[1].endswith("24.00")  # same decimals
+    assert kzt_from_bank[0].endswith("26.00") and kzt_from_bank[1].endswith("26.90")
+    assert "tengeni" in text and "Yevro" not in text and "Unknown" not in text
+    assert text.index("Qozog'iston tengesi") < text.index("AQSH dollari")  # configured order
+    assert "Yangilangan" not in text  # no timestamp when none is given
 
 
 def test_crypto_parse_and_format() -> None:
@@ -366,7 +400,7 @@ async def test_rates_loaded_once_per_day_and_show_update_time(db: Database) -> N
     provider = _rates_provider(db, http, clock)
 
     first = await provider.render(chat)
-    assert "<b>11 970</b> / <b>12 040</b>" in first
+    assert "Xalq banki" in first and "11 970" in first
     assert first.endswith("Yangilangan: 02.12.2026 08:30")
     assert len(http.calls) == 2  # one page per bank
 
@@ -394,7 +428,7 @@ async def test_rates_serve_old_snapshot_when_bank_uz_is_down(db: Database) -> No
     http.fail = True
     clock.now = datetime(2026, 12, 3, 4, 0, tzinfo=UTC)
     text = await provider.render(chat)  # stale but better than an error
-    assert "<b>11 970</b>" in text and text.endswith("Yangilangan: 02.12.2026 09:00")
+    assert "11 970" in text and text.endswith("Yangilangan: 02.12.2026 09:00")
     calls = len(http.calls)
     await provider.render(chat)  # failure back-off: bank.uz is not hammered
     assert len(http.calls) == calls

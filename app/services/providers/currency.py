@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from html import escape
 from zoneinfo import ZoneInfo
 
 from app.db.models import ChatSettings
@@ -51,6 +52,7 @@ CURRENCY_NAMES = {
     "RUB": "Rossiya rubli",
     "KZT": "Qozog'iston tengesi",
 }
+CURRENCY_ACCUSATIVE = {"USD": "dollarni", "EUR": "yevroni", "RUB": "rublni", "KZT": "tengeni"}
 _FLAGS = {"USD": "🇺🇸", "EUR": "🇪🇺", "RUB": "🇷🇺", "KZT": "🇰🇿"}
 # Keyword in the currency name shown by bank.uz (lower-case) -> ISO code.
 _NAME_KEYWORDS = (("dollar", "USD"), ("evro", "EUR"), ("rubl", "RUB"), ("tenge", "KZT"))
@@ -120,9 +122,21 @@ def _decode(payload: str) -> BankRates:
     }
 
 
-def _money(value: float) -> str:
-    text = f"{value:,.0f}" if value == int(value) else f"{value:,.2f}"
-    return text.replace(",", " ")
+def _h(text: str) -> str:
+    """HTML-escape for Telegram; apostrophes are left alone."""
+    return escape(text, quote=False)
+
+
+def _money(value: float, decimals: int) -> str:
+    return f"{value:,.{decimals}f}".replace(",", " ")
+
+
+def _leader_rows(rows: list[tuple[str, str]]) -> str:
+    """'Name.......12 040' lines of one width, for a monospace <pre> block."""
+    width = max(len(name) + len(value) for name, value in rows) + 3
+    return "\n".join(
+        f"{name}{'.' * (width - len(name) - len(value))}{value}" for name, value in rows
+    )
 
 
 def format_rates(
@@ -132,24 +146,39 @@ def format_rates(
     region: str,
     updated: datetime | None = None,
 ) -> str:
-    """`updated` must already be in the timezone it should be displayed in."""
-    lines = [
-        f"💱 <b>Valyuta kurslari — {region} banklari</b>",
-        "<i>Sotib olish / Sotish, so'm</i>",
-    ]
+    """Per currency, the banks ranked best-first for someone selling to / buying from them.
+
+    `updated` must already be in the timezone it should be displayed in.
+    """
+    lines = [f"💱 <b>{_h(region)} banklarida valyuta kurslari</b>"]
     for code in codes:
-        rows = [
-            f"• {BANK_NAMES.get(slug, slug.replace('-', ' ').title())}: "
-            f"<b>{_money(q.buy)}</b> / <b>{_money(q.sell)}</b>"
+        quotes = [
+            (BANK_NAMES.get(slug, slug.replace("-", " ").title()), q)
             for slug in bank_order
             if (q := banks.get(slug, {}).get(code)) is not None
         ]
-        if rows:
-            lines += [
-                "",
-                f"{_FLAGS.get(code, '💵')} <b>{CURRENCY_NAMES.get(code, code)}</b>",
-                *rows,
-            ]
+        if not quotes:
+            continue
+        decimals = 2 if any(v != int(v) for _, q in quotes for v in (q.buy, q.sell)) else 0
+        noun = CURRENCY_ACCUSATIVE.get(code, code)
+        # Best for the customer: the bank pays the most / charges the least. Ties keep the
+        # configured order because sorted() is stable.
+        to_bank = sorted(quotes, key=lambda item: -item[1].buy)
+        from_bank = sorted(quotes, key=lambda item: item[1].sell)
+        lines += [
+            "",
+            f"{_FLAGS.get(code, '💵')} <b>{_h(CURRENCY_NAMES.get(code, code))}</b>",
+            "",
+            f"<b>Banklarga {noun} sotish bo'yicha eng yaxshi kurslar:</b>",
+            "<pre>"
+            + _h(_leader_rows([(n, _money(q.buy, decimals)) for n, q in to_bank]))
+            + "</pre>",
+            "",
+            f"<b>Banklardan {noun} sotib olish bo'yicha eng yaxshi kurslar:</b>",
+            "<pre>"
+            + _h(_leader_rows([(n, _money(q.sell, decimals)) for n, q in from_bank]))
+            + "</pre>",
+        ]
     if updated is not None:
         lines += ["", f"🕗 Yangilangan: {updated:%d.%m.%Y %H:%M}"]
     return "\n".join(lines)

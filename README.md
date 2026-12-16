@@ -64,8 +64,9 @@ about two minutes so the chat stays clean.
 
 ### Bank rates
 
-`/rates` shows the buy/sell rates of the banks listed in `RATE_BANKS` for the currencies in
-`CURRENCIES` (default: USD, RUB, KZT). Each entry is the bank's page name on bank.uz, i.e.
+`/rates` ranks the banks listed in `RATE_BANKS` for each currency in `CURRENCIES` (default:
+USD, RUB, KZT), in two lists: the best rates for selling the currency to a bank (highest bank
+buy rate first) and for buying it from a bank (lowest bank sell rate first). Each entry is the bank's page name on bank.uz, i.e.
 `https://bank.uz/uz/currency/bank/<name>`. The pages are loaded once a day at
 `RATES_REFRESH_TIME`, stored in SQLite and shown with "Yangilangan: date time".
 
