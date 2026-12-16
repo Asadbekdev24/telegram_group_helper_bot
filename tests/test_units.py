@@ -339,6 +339,28 @@ async def test_promo_footer_middleware() -> None:
     assert build_footer("t", "", "l") == ""  # disabled until the taxi bot exists
 
 
+async def test_promo_service_overrides_persist(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from app.db.database import Database
+    from app.services.promo import PromoService, PromoSettings
+
+    db = Database(tmp_path / "p.db")
+    await db.connect()
+    defaults = PromoSettings(True, "Taksi", "https://t.me/x_bot", "Go")
+    try:
+        svc = PromoService(defaults)
+        svc.bind(SnapshotRepository(db))
+        assert "t.me/x_bot" in await svc.footer()
+        await svc.update(enabled=False)
+        assert await svc.footer() == ""
+        again = PromoService(defaults)  # simulates a restart
+        again.bind(SnapshotRepository(db))
+        assert (await again.get()).enabled is False
+        await again.reset()
+        assert "t.me/x_bot" in await again.footer()
+    finally:
+        await db.close()
+
+
 async def test_ttl_cache_single_flight() -> None:
     cache: TTLCache[int] = TTLCache(ttl=60)
     calls = 0

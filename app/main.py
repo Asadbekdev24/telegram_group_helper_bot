@@ -30,7 +30,7 @@ from app.middlewares import ChatSettingsMiddleware
 from app.services.admins import AdminCache
 from app.services.cooldown import Cooldown
 from app.services.http import HttpClient
-from app.services.promo import PromoFooterMiddleware, build_footer
+from app.services.promo import PromoFooterMiddleware, PromoService, PromoSettings
 from app.services.providers import ContentProvider, ContentService
 from app.services.providers.crypto import CryptoProvider
 from app.services.providers.currency import CurrencyProvider
@@ -107,11 +107,16 @@ def create_bot(config: Settings, **kwargs: Any) -> Bot:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True),
         **kwargs,
     )
-    bot.session.middleware(
-        PromoFooterMiddleware(
-            build_footer(config.taxi_bot_text, config.taxi_bot_url, config.taxi_bot_link_text)
+    promo = PromoService(
+        PromoSettings(
+            enabled=True,
+            text=config.taxi_bot_text,
+            url=config.taxi_bot_url,
+            link_text=config.taxi_bot_link_text,
         )
     )
+    bot.session.middleware(PromoFooterMiddleware(promo))
+    bot.promo_service = promo  # type: ignore[attr-defined]  # shared with build_dispatcher
     return bot
 
 
@@ -129,6 +134,8 @@ def build_dispatcher(
         ),
     )
     schedules = ScheduleRepository(db)
+    promo_service: PromoService = bot.promo_service  # type: ignore[attr-defined]
+    promo_service.bind(SnapshotRepository(db))
     content, weather, rates = build_content_service(config, http, db)
     janitor = MessageJanitor(bot, runner)
     scheduler = Scheduler(bot, chats, schedules, content)
@@ -141,6 +148,7 @@ def build_dispatcher(
         content=content,
         weather=weather,
         rates=rates,
+        promo_service=promo_service,
         janitor=janitor,
         admins=AdminCache(bot),
         info_cooldown=Cooldown(config.info_command_cooldown),
@@ -162,7 +170,9 @@ async def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     if not config.taxi_bot_url:
-        logger.warning("TAXI_BOT_URL is empty: messages are sent without the taxi promo footer")
+        logger.warning("TAXI_BOT_URL is empty: no promo footer until the owner sets /promo url")
+    if not config.owner_ids:
+        logger.warning("OWNER_IDS is empty: nobody can change the promo footer")
 
     bot = create_bot(config)
     db = Database(config.db_path)

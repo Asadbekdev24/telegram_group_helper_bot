@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from pathlib import Path
 
+import pytest
 from aiogram.methods import AnswerCallbackQuery, DeleteMessage, EditMessageText
+from aiogram.types import Chat, User
 
 from app.db.models import Feature
 from app.keyboards.settings import PostCb, SettingsCb
-from tests.conftest import ADMIN, GROUP, MEMBER, TAXI_URL, Harness
+from tests.conftest import ADMIN, GROUP, MEMBER, TAXI_URL, Harness, _build_harness
 
 
 async def test_join_and_leave_service_messages_are_deleted(harness: Harness) -> None:
@@ -259,3 +263,41 @@ def test_command_menu_hides_crypto_when_disabled() -> None:
     assert "crypto" not in [c.command for c in member_commands(False)]
     assert "crypto" not in [c.command for c in admin_commands(False)]
     assert "settings" in [c.command for c in admin_commands(False)]
+
+
+OWNER = User(id=777, is_bot=False, first_name="Owner")
+OWNER_CHAT = Chat(id=777, type="private")
+
+
+@pytest.fixture
+async def owner_harness(tmp_path: Path) -> AsyncIterator[Harness]:
+    async for h in _build_harness(tmp_path, owner_ids=[OWNER.id]):
+        yield h
+
+
+async def test_only_the_owner_can_change_the_promo(owner_harness: Harness) -> None:
+    h = owner_harness
+    # a group admin, in the group and in private, is ignored
+    await h.command("/promo off", user=ADMIN)
+    await h.command("/promo off", user=ADMIN, chat=Chat(id=ADMIN.id, type="private"))
+    assert h.session.sent() == []
+
+    await h.command("/promo off", user=OWNER, chat=OWNER_CHAT)
+    assert "o'chirilgan" in h.session.sent()[0].text
+    assert "➖➖➖" not in h.session.sent()[0].text  # footer is gone right away
+
+    h.session.clear()
+    await h.command("/promo url https://t.me/new_taxi_bot", user=OWNER, chat=OWNER_CHAT)
+    await h.command("/promo on", user=OWNER, chat=OWNER_CHAT)
+    h.session.clear()
+    await h.command("/help", user=MEMBER)
+    assert "https://t.me/new_taxi_bot" in h.session.sent()[0].text
+
+    h.session.clear()
+    await h.command("/promo url nonsense", user=OWNER, chat=OWNER_CHAT)
+    assert "https://" in h.session.sent()[0].text
+
+
+async def test_promo_is_closed_when_no_owner_is_configured(harness: Harness) -> None:
+    await harness.command("/promo off", user=ADMIN, chat=Chat(id=ADMIN.id, type="private"))
+    assert harness.session.sent() == []

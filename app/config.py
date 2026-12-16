@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     default_latitude: float = 41.2995
     default_longitude: float = 69.2401
 
+    # Telegram user ids of the bot's owner(s). Only they can change the promo footer (/promo).
+    owner_ids: Annotated[list[int], NoDecode] = Field(default_factory=list)
+
     # Taxi-bot promotion appended to every message the bot sends.
     # Leave TAXI_BOT_URL empty to disable the footer until the taxi bot is live.
     taxi_bot_url: str = ""
@@ -70,7 +73,9 @@ class Settings(BaseSettings):
     welcome_batch_delay: float = 4.0  # join events are batched into one welcome message
     max_schedules_per_chat: int = 20
 
-    _split = field_validator("currencies", "crypto_ids", "rate_banks", mode="before")(_split_csv)
+    _split = field_validator("currencies", "crypto_ids", "rate_banks", "owner_ids", mode="before")(
+        _split_csv
+    )
 
     @field_validator("rates_refresh_time")
     @classmethod

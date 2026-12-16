@@ -20,6 +20,8 @@ The bot speaks Uzbek (Latin script). All user-facing text is kept in `app/texts.
 
 ## Commands
 
+**Owner only (private chat, `OWNER_IDS` in `.env`):** `/promo` shows and changes the taxi promo footer (`on`, `off`, `text`, `url`, `link`, `reset`). Group admins cannot.
+
 **All members:** `/weather` (`/obhavo`), `/rates` (`/kurs`), `/crypto` (`/kripto`, only if `CRYPTO_ENABLED=true`), `/help`
 
 **Admins only.** When a non-admin uses these, the bot ignores them silently:
