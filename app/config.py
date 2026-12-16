@@ -48,9 +48,11 @@ class Settings(BaseSettings):
             "nbu",
             "xalq-bank",
             "agrobank",
-            "asaka-bank",
-            "ipoteka-bank",
-            "mikrokreditbank",
+            "hamkorbank",
+            "invest-finance-bank",
+            "universalbank",
+            "tbc-bank",
+            "aloqabank",
         ]
     )
     rates_region: str = "Beshariq"

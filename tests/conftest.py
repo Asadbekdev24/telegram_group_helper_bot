@@ -167,7 +167,7 @@ class FakeHttp(HttpClient):
 
         self.calls.append(url)
         slug = url.rsplit("/", 1)[1]
-        if self.fail or slug in self.fail_banks:
+        if self.fail or slug in self.fail_banks or slug not in BANK_RATES:
             raise DataSourceError("offline")
         return bank_page(BANK_RATES[slug])
 
@@ -302,6 +302,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "taxi_bot_url": TAXI_URL,
         "welcome_batch_delay": 0.05,
         "rates_request_pause": 0,
+        "rate_banks": list(BANK_RATES),
         "info_command_cooldown": 60,
         "crypto_ids": ["bitcoin", "ethereum"],
         "currencies": ["USD", "RUB", "KZT"],

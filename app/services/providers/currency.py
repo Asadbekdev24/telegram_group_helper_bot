@@ -46,6 +46,11 @@ BANK_NAMES = {
     "asaka-bank": "Asakabank",
     "ipoteka-bank": "Ipoteka bank",
     "mikrokreditbank": "Mikrokreditbank",
+    "hamkorbank": "Hamkorbank",
+    "invest-finance-bank": "InFinBank",
+    "universalbank": "Universalbank",
+    "tbc-bank": "TBC Bank",
+    "aloqabank": "Aloqabank",
 }
 CURRENCY_NAMES = {
     "USD": "AQSH dollari",
@@ -206,6 +211,7 @@ class CurrencyProvider:
         self._loaded = False
         self._lock = asyncio.Lock()
         self._failed_at: float | None = None
+        self._banks_changed = False  # the saved snapshot lacks some configured bank
 
     # -- schedule ---------------------------------------------------------------------
     def _latest_slot(self, now: datetime) -> datetime:
@@ -219,7 +225,11 @@ class CurrencyProvider:
         return self._latest_slot(now) + timedelta(days=1)
 
     def _is_fresh(self, now: datetime) -> bool:
-        return self._snapshot is not None and self._snapshot.fetched_at >= self._latest_slot(now)
+        return (
+            self._snapshot is not None
+            and not self._banks_changed
+            and self._snapshot.fetched_at >= self._latest_slot(now)
+        )
 
     # -- storage ----------------------------------------------------------------------
     async def _ensure_loaded(self) -> None:
@@ -229,6 +239,9 @@ class CurrencyProvider:
         if saved is not None:
             try:
                 self._snapshot = Snapshot(saved[0], _decode(saved[1]))
+                # RATE_BANKS was edited since the snapshot was taken: load the new banks now
+                # instead of waiting for tomorrow's refresh.
+                self._banks_changed = not set(self._banks) <= set(self._snapshot.banks)
             except (ValueError, KeyError, TypeError):
                 logger.warning("Ignoring unreadable saved exchange rates")
         self._loaded = True
@@ -285,6 +298,7 @@ class CurrencyProvider:
             }
             await self._snapshots.save(_SNAPSHOT_KEY, now, _encode(banks))
             self._snapshot = Snapshot(now, banks)
+            self._banks_changed = False
             self._failed_at = None
             logger.info("Bank rates updated (%d of %d banks)", len(fetched), len(self._banks))
 

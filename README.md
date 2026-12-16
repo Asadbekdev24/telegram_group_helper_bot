@@ -71,7 +71,7 @@ buy rate first) and for buying it from a bank (lowest bank sell rate first). Eac
 `RATES_REFRESH_TIME`, stored in SQLite and shown with "Yangilangan: date time".
 
 ```env
-RATE_BANKS=nbu,xalq-bank,agrobank,asaka-bank,ipoteka-bank,mikrokreditbank
+RATE_BANKS=nbu,xalq-bank,agrobank,hamkorbank,invest-finance-bank,universalbank,tbc-bank,aloqabank
 CURRENCIES=USD,RUB,KZT
 RATES_REGION=Beshariq
 RATES_REFRESH_TIME=08:00

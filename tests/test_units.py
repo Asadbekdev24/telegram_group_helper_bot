@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from aiogram.methods import SendMessage
 
+from app.config import Settings
 from app.db.database import Database
 from app.db.models import Feature, PostKind, Schedule
 from app.db.repositories import (
@@ -401,11 +402,13 @@ async def _chat(db: Database):  # type: ignore[no-untyped-def]
     return await chats.get_or_create(-1, "G")
 
 
-def _rates_provider(db: Database, http: FakeHttp, clock: _Clock) -> CurrencyProvider:
+def _rates_provider(
+    db: Database, http: FakeHttp, clock: _Clock, banks: list[str] | None = None
+) -> CurrencyProvider:
     return CurrencyProvider(
         http,
         ["USD", "RUB", "KZT"],
-        ["nbu", "xalq-bank"],
+        banks or ["nbu", "xalq-bank"],
         "Beshariq",
         SnapshotRepository(db),
         "Asia/Tashkent",
@@ -477,3 +480,43 @@ async def test_one_failing_bank_keeps_its_previous_rates(db: Database) -> None:
     text = await provider.render(chat)
     assert "Milliy bank" in text and "Xalq banki" in text  # nbu kept from yesterday
     assert text.endswith(f"Yangilangan: 03.12.2026 09:00\n{SOURCE_LINE}")
+
+
+def test_default_banks_are_the_ones_serving_beshariq() -> None:
+    settings = Settings(_env_file=None, bot_token="42:TEST")  # type: ignore[call-arg]
+    assert settings.rate_banks == [
+        "nbu", "xalq-bank", "agrobank", "hamkorbank",
+        "invest-finance-bank", "universalbank", "tbc-bank", "aloqabank",
+    ]  # fmt: skip
+
+
+async def test_banks_added_to_the_config_are_loaded_without_waiting_for_tomorrow(
+    db: Database,
+) -> None:
+    http = FakeHttp()
+    clock = _Clock(datetime(2026, 12, 2, 4, 0, tzinfo=UTC))
+    chat = await _chat(db)
+    one_bank = _rates_provider(db, http, clock, ["nbu"])
+    assert "Xalq banki" not in await one_bank.render(chat)
+    assert len(http.calls) == 1
+
+    two_banks = _rates_provider(db, http, clock, ["nbu", "xalq-bank"])  # same day, new config
+    assert "Xalq banki" in await two_banks.render(chat)
+    assert len(http.calls) == 3
+    await two_banks.render(chat)
+    assert len(http.calls) == 3  # no further requests once the snapshot covers the config
+
+
+async def test_a_bank_that_cannot_be_loaded_does_not_cause_a_request_per_command(
+    db: Database,
+) -> None:
+    http = FakeHttp()
+    clock = _Clock(datetime(2026, 12, 2, 4, 0, tzinfo=UTC))
+    chat = await _chat(db)
+    provider = _rates_provider(db, http, clock, ["nbu", "no-such-bank"])
+    text = await provider.render(chat)
+    assert "Milliy bank" in text and "No Such Bank" not in text
+    calls = len(http.calls)
+    await provider.render(chat)
+    await provider.render(chat)
+    assert len(http.calls) == calls
