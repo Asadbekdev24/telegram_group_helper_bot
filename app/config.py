@@ -51,7 +51,6 @@ class Settings(BaseSettings):
             "hamkorbank",
             "invest-finance-bank",
             "universalbank",
-            "tbc-bank",
             "aloqabank",
         ]
     )

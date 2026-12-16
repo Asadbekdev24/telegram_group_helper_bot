@@ -486,7 +486,7 @@ def test_default_banks_are_the_ones_serving_beshariq() -> None:
     settings = Settings(_env_file=None, bot_token="42:TEST")  # type: ignore[call-arg]
     assert settings.rate_banks == [
         "nbu", "xalq-bank", "agrobank", "hamkorbank",
-        "invest-finance-bank", "universalbank", "tbc-bank", "aloqabank",
+        "invest-finance-bank", "universalbank", "aloqabank",
     ]  # fmt: skip
 
 

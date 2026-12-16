@@ -49,7 +49,6 @@ BANK_NAMES = {
     "hamkorbank": "Hamkorbank",
     "invest-finance-bank": "InFinBank",
     "universalbank": "Universalbank",
-    "tbc-bank": "TBC Bank",
     "aloqabank": "Aloqabank",
 }
 CURRENCY_NAMES = {
