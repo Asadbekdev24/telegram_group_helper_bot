@@ -9,9 +9,10 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 COPY app ./app
-RUN pip install . && useradd --create-home --uid 10001 bot && mkdir -p /app/data \
-    && chown bot:bot /app/data
+RUN pip install . && mkdir -p /app/data
 
-USER bot
-VOLUME ["/app/data"]
+# The SQLite database lives in /app/data (DB_PATH=data/bot.db). Mount a volume there:
+# `./data:/app/data` in docker-compose, or a Railway Volume with mount path /app/data.
+# (No VOLUME instruction: Railway rejects it. The container runs as root because a Railway
+# Volume is mounted root-owned and a non-root user could not write to it.)
 CMD ["python", "-m", "app"]
